@@ -164,6 +164,16 @@ async function fillAxis(drv, ax, ul) {
     return;
   }
   const have = new Set(idns);
+  for (const [label, title, open] of [
+    ["Overview", "Device and axis overview: connectors, type plate, live actual values", () => openOverview()],
+    ["Scaling", "Dialog: units of position, velocity, acceleration, torque; gear and feed constant", () => openDialog("scaling")],
+    ["Limits", "Dialog: travel range, velocity, acceleration, torque and current limits", () => openDialog("limits")],
+  ]) {
+    const n = node(label, { depth: 2, leaf: true, title, onclick: (_, row) => { selectAxis(drv, ax, row.closest("li").parentElement.previousElementSibling, true); markSelected(row); open(); } });
+    n.firstChild.dataset.page = label.toLowerCase();
+    n.firstChild.classList.add("page-node");
+    ul.appendChild(n);
+  }
   const all = node("All parameters", {
     depth: 2, leaf: true, count: idns.length, title: "Every parameter the drive has, in IDN order",
     onclick: (_, row) => openView(row, { kind: "all", title: "All parameters", idns: idns.slice() }),
@@ -198,10 +208,10 @@ function markSelected(row) {
 
 // --- selection and status bar -----------------------------------------------------------------------
 
-function selectAxis(drv, ax, row) {
+function selectAxis(drv, ax, row, keepPage) {
   const changed = !S.sel || S.sel.drive !== drv.id || S.sel.sub !== ax.id;
   document.querySelectorAll(".tree .node[data-axis]").forEach((n) => n.classList.remove("sel"));
-  row.classList.add("sel");
+  if (row) row.classList.add("sel");
   S.sel = { drive: drv.id, sub: ax.id, label: `${drv.deviceType || drv.id} · ${ax.name}` };
   $("statusbar").hidden = false;
   $("st-axis").textContent = S.sel.label;
@@ -213,15 +223,52 @@ function selectAxis(drv, ax, row) {
     $("params-body").replaceChildren();
     banner("");
     $("search").value = "";
-    $("params-view").hidden = true;
-    $("empty").hidden = false;
-    $("empty").querySelector("h2").textContent = "Pick a folder";
-    $("empty").querySelector("p").textContent =
-      "Open a folder under the axis, “All parameters”, or search the axis with the search field.";
     showStatus(S.status[key(drv.id, ax.id)]);
     pollStatus();
     pollReadAll();
+    if (!keepPage) openOverview();
+  } else if (!keepPage && $("page-view").hidden && $("params-view").hidden) {
+    openOverview();
   }
+}
+
+// one panel at a time in the work area
+function showPanel(id) {
+  for (const p of ["empty", "drives-view", "page-view", "params-view"]) $(p).hidden = p !== id;
+  if (id !== "params-view") {
+    S.gen += 1;                // stop list loads
+    S.rows = {};
+  }
+}
+
+function markPage(name) {
+  document.querySelectorAll(".tree .node.sel").forEach((n) => { if (!n.dataset.axis) n.classList.remove("sel"); });
+  if (name === "drives") {
+    $("drives-head").classList.add("sel");
+    return;
+  }
+  $("drives-head").classList.remove("sel");
+  if (!S.sel) return;
+  const axisRow = document.querySelector(`[data-axis="${CSS.escape(key(S.sel.drive, S.sel.sub))}"]`);
+  const li = axisRow && axisRow.parentElement;
+  const n = li && li.querySelector(`.node[data-page="${name}"]`);
+  if (n) n.classList.add("sel");
+}
+
+// select an axis from the drives table and open its overview
+async function selectByKey(drive, sub, tab) {
+  const drv = S.drives.find((x) => x.id === drive);
+  const ax = drv && drv.axes.find((a) => a.id === sub);
+  if (!ax) return;
+  const row = document.querySelector(`[data-axis="${CSS.escape(key(drive, sub))}"]`);
+  selectAxis(drv, ax, row, true);
+  if (row && row.parentElement.expand) {
+    document.querySelectorAll(".tree .node[data-axis]").forEach((n) => {
+      if (n !== row && n.parentElement.expand) n.parentElement.expand(false);
+    });
+    await row.parentElement.expand(true);
+  }
+  openOverview(tab);
 }
 
 function showStatus(st) {
@@ -325,8 +372,7 @@ function openView(row, view) {
 function showView(view) {
   S.view = view;
   const gen = ++S.gen;
-  $("empty").hidden = true;
-  $("params-view").hidden = false;
+  showPanel("params-view");
   const pages = Math.max(1, Math.ceil(view.idns.length / PAGE));
   view.page = Math.min(view.page || 0, pages - 1);
   const shown = view.idns.slice(view.page * PAGE, (view.page + 1) * PAGE);
@@ -526,6 +572,8 @@ $("refresh").onclick = () => { if (S.view) showView(S.view); };
 $("prev").onclick = () => { S.view.page -= 1; showView(S.view); };
 $("next").onclick = () => { S.view.page += 1; showView(S.view); };
 $("reload-drives").onclick = () => loadDrives();
+$("drives-head").onclick = () => openDrives();
+$("drives-filter").oninput = () => renderDrives();
 
 // --- search -----------------------------------------------------------------------------------------
 
@@ -540,7 +588,7 @@ async function doSearch() {
   const q = $("search").value.trim();
   if (!q) {
     if (S.lastView) showView(S.lastView);
-    else $("params-view").hidden = !S.view;
+    else if (!S.view) openOverview();
     S.lastView = null;
     return;
   }
@@ -612,8 +660,11 @@ async function start() {
   }
   every(5000, pollState);
   await loadDrives();
+  openDrives();
   every(S.config.status_ms, pollStatus);
   every(S.config.values_ms, () => liveValues().catch(() => {}));
+  every(S.config.values_ms, () => pageLive().catch(() => {}));
+  every(3000, () => pollTable().catch(() => {}));
   every(5000, pollDots);
 }
 

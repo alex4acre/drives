@@ -12,7 +12,9 @@ running command, the S-0-0424 bits for CM/PM, the error a refused write gives.
   XMD-7260207098639    double axis: axis 1 in PM, axis 2 with error F2028 (Clear error clears it)
 """
 
+import json
 import math
+import os
 import re
 import threading
 import time
@@ -25,6 +27,9 @@ NODES = {
     "framework/metrics/system/cpu-utilisation-percent": 12.5,
     "motion/state/opstate": "Running",
 }
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "fake_xcs2.json"), encoding="utf-8") as _f:
+    DEVICE_PARAMS = json.load(_f)["params"]
 
 ATTR_RW = 0x00110000            # 2 bytes, unsigned decimal, writable in every mode
 ATTR_PM_ONLY = 0x40110000       # ... write-protected in OM
@@ -73,6 +78,9 @@ class FakeAxis:
         self.set("S-0-0383.0.0", "38.5", ATTR_SIGNED4_1_RO, unit="°C")
         self.set("S-0-0384.0.0", "41.0", ATTR_SIGNED4_1_RO, unit="°C")
         self.set("S-0-0091.0.0", "3000.0000", 0x04220000, unit="rpm", lo="0", hi="6000")
+        # the values the XCS2 on the X3 really has (scaling, limits, type plate, motor, ...)
+        for idn, p in DEVICE_PARAMS.items():
+            self.params[idn] = dict(p, dataState=0)
         self.refresh()
 
     def set(self, idn, data, attribute, unit="--", lo="--", hi="--", max_len=0):

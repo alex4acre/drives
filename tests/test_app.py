@@ -277,7 +277,7 @@ class WebTest(unittest.TestCase):
             return e.code, json.loads(e.read() or b"null")
 
     def test_page_and_framework_files_are_served(self):
-        for path in ("/", "/framework/ctrlx.js", "/framework/base.css", "/app.js", "/style.css"):
+        for path in ("/", "/framework/ctrlx.js", "/framework/base.css", "/app.js", "/views.js", "/style.css"):
             with self.opener.open(self.base + BASE + path, timeout=5) as r:
                 self.assertEqual(r.status, 200, path)
 

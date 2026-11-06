@@ -18,6 +18,10 @@
     <span id="st-state" class="state" title="Axis state (P-0-0115): bb ready for power on, Ab drive ready, AF drive enabled, AH Drive Halt, -- not ready">--</span>
     <span id="st-axis" class="axis-name" title="Selected drive and axis">-</span>
     <span id="st-diag" class="diag" title="Current diagnosis of the axis (S-0-0095); click for the description in the Bosch Rexroth documentation"></span>
+    <label class="search" title="Search this axis by IDN (e.g. S-0-0051 or p-0-1), name or last read value">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+      <input id="search" type="search" placeholder="Search IDN, name, value" autocomplete="off">
+    </label>
     <span class="modes" title="Drive mode (S-0-0424): CM configuration, PM parameterization, OM operating mode">
       <span id="st-cm" class="mode">CM</span><span id="st-pm" class="mode">PM</span><span id="st-om" class="mode">OM</span>
     </span>
@@ -31,7 +35,7 @@
   <div class="layout">
     <nav id="tree" class="tree" aria-label="Drives, axes and parameter folders">
       <div class="tree-head">
-        <span>Drives</span>
+        <button id="drives-head" class="linkbtn tree-title" title="All drives and axes in a table, like DRIVE Connect's Drive Overview">Drives</button>
         <button id="reload-drives" class="icon-btn" title="Reload the drive list from the DRIVE Connect app">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
         </button>
@@ -45,15 +49,45 @@
         <p class="hint">Pick an axis on the left. The drives come from the <b>DRIVE Connect</b> app; a drive it hasn't found is not listed here.</p>
       </div>
 
+      <div id="drives-view" hidden>
+        <div class="toolbar">
+          <h2 title="Every axis DRIVE Connect knows">Drives</h2>
+          <label class="search" title="Show only axes whose type, name, diagnosis, firmware or address contains this text">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z"/></svg>
+            <input id="drives-filter" type="search" placeholder="Filter" autocomplete="off">
+          </label>
+        </div>
+        <div class="table-wrap">
+          <table id="drives">
+            <thead>
+              <tr>
+                <th title="Expand a row for the type plate"></th>
+                <th title="Drive hardware; click for the device overview">Device type</th>
+                <th title="Axis and drive; click for the axis overview">Identification</th>
+                <th title="Current diagnosis of the axis">Diagnostics</th>
+                <th title="Interface DRIVE Connect reaches the drive on">Interface</th>
+                <th title="Axis state and drive mode">Status</th>
+                <th title="Clear error, open the axis">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="drives-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="page-view" hidden>
+        <div class="toolbar">
+          <h2 id="page-title" title="The page shown">-</h2>
+        </div>
+        <p id="page-hint" class="hint pad" hidden></p>
+        <div id="page-body" class="page-body"></div>
+      </div>
+
       <div id="params-view" hidden>
         <div class="toolbar">
           <h2 id="view-title" title="The folder or search shown below">-</h2>
-          <label class="search" title="Search this axis by IDN (e.g. S-0-0051 or p-0-1), name or last read value">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
-            <input id="search" type="search" placeholder="Search IDN, name, value" autocomplete="off">
-          </label>
-          <label class="check" title="Read the values shown again every few seconds">
-            <input id="auto" type="checkbox" checked> Live values
+          <label class="check" title="Read the read-only values of this list again every few seconds (off by default: long lists load the drive)">
+            <input id="auto" type="checkbox"> Live values
           </label>
           <button id="refresh" class="icon-btn" title="Read the parameters shown again now">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
@@ -87,6 +121,7 @@
   </div>
 
   <script src="framework/ctrlx.js"></script>
+  <script src="views.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

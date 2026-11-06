@@ -1,0 +1,626 @@
+{
+ "source": "XCS2-W0007 (AXS-V-0610) on the X3 at 192.168.7.22 via DRIVE Connect 4.6.3, read 2026-11-06",
+ "params": {
+  "S-0-0032.0.0": {
+   "name": "Axis operation modes: Primary operation mode",
+   "unit": "--",
+   "attribute": 1073807361,
+   "data": "0b0000.0011.0000.0101",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0040.0.0": {
+   "name": "Encoder actual values ENC_1: Velocity sensor actual value",
+   "unit": "Rev/min",
+   "attribute": 1948385281,
+   "data": "2.7466",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0044.0.0": {
+   "name": "Velocity data scaling: Type",
+   "unit": "--",
+   "attribute": 1610678273,
+   "data": "0b0000.0000.0000.0010",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0045.0.0": {
+   "name": "Velocity data scaling: Factor",
+   "unit": "--",
+   "attribute": 1611726849,
+   "data": "1",
+   "min": "1",
+   "max": "65535",
+   "maxListLength": 0
+  },
+  "S-0-0046.0.0": {
+   "name": "Velocity data scaling: Exponent",
+   "unit": "--",
+   "attribute": 1612775425,
+   "data": "-4",
+   "min": "-10",
+   "max": "0",
+   "maxListLength": 0
+  },
+  "S-0-0049.0.0": {
+   "name": "Travel range limitation: Limit value, positive",
+   "unit": "° ",
+   "attribute": 69337089,
+   "data": "0.0000",
+   "min": "-36000.0000",
+   "max": "36000.0000",
+   "maxListLength": 0
+  },
+  "S-0-0050.0.0": {
+   "name": "Travel range limitation: Limit value, negative",
+   "unit": "° ",
+   "attribute": 69337089,
+   "data": "0.0000",
+   "min": "-36000.0000",
+   "max": "36000.0000",
+   "maxListLength": 0
+  },
+  "S-0-0051.0.0": {
+   "name": "Encoder actual values ENC_1: Position",
+   "unit": "° ",
+   "attribute": 1948385281,
+   "data": "10423.9098",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0055.0.0": {
+   "name": "Axis polarity: Position",
+   "unit": "--",
+   "attribute": 1610678273,
+   "data": "0b0000.0000.0000.0000",
+   "min": "0b0000.0000.0000.0000",
+   "max": "0b0000.0000.0001.1111",
+   "maxListLength": 0
+  },
+  "S-0-0076.0.0": {
+   "name": "Position data scaling: Type",
+   "unit": "--",
+   "attribute": 1610678273,
+   "data": "0b0000.0000.0000.0010",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0077.0.0": {
+   "name": "Position data scaling: Factor",
+   "unit": "--",
+   "attribute": 1611726849,
+   "data": "1",
+   "min": "1",
+   "max": "65535",
+   "maxListLength": 0
+  },
+  "S-0-0078.0.0": {
+   "name": "Position data scaling: Exponent",
+   "unit": "--",
+   "attribute": 1612775425,
+   "data": "-4",
+   "min": "-10",
+   "max": "0",
+   "maxListLength": 0
+  },
+  "S-0-0079.0.0": {
+   "name": "Position data scaling: Rotational resolution",
+   "unit": "--",
+   "attribute": 1611792385,
+   "data": "3600000",
+   "min": "1",
+   "max": "4294967295",
+   "maxListLength": 0
+  },
+  "S-0-0082.0.0": {
+   "name": "Torque/force limitation: Limit value, positive",
+   "unit": "%",
+   "attribute": 18939905,
+   "data": "3276.7",
+   "min": "0.0",
+   "max": "354.3",
+   "maxListLength": 0
+  },
+  "S-0-0083.0.0": {
+   "name": "Torque/force limitation: Limit value, negative",
+   "unit": "%",
+   "attribute": 18939905,
+   "data": "-3276.8",
+   "min": "-354.3",
+   "max": "0.0",
+   "maxListLength": 0
+  },
+  "S-0-0084.0.0": {
+   "name": "Torque/Force: Torque actual value",
+   "unit": "%",
+   "attribute": 1897988097,
+   "data": "0.3",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0085.0.0": {
+   "name": "Axis polarity: Torque/force",
+   "unit": "--",
+   "attribute": 1610678273,
+   "data": "0b0000.0000.0000.0000",
+   "min": "0b0000.0000.0000.0000",
+   "max": "0b0000.0000.0000.0111",
+   "maxListLength": 0
+  },
+  "S-0-0086.0.0": {
+   "name": "Torque/force data scaling: Type",
+   "unit": "--",
+   "attribute": 1610678273,
+   "data": "0b0000.0000.0000.0000",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0091.0.0": {
+   "name": "Velocity limitation: Max profile velocity",
+   "unit": "Rev/min",
+   "attribute": 68288513,
+   "data": "1000.0000",
+   "min": "0.0000",
+   "max": "9100.0000",
+   "maxListLength": 0
+  },
+  "S-0-0092.0.0": {
+   "name": "Torque/force limitation: Limit value, bipolar",
+   "unit": "%",
+   "attribute": 17891329,
+   "data": "3276.7",
+   "min": "0.0",
+   "max": "354.3",
+   "maxListLength": 0
+  },
+  "S-0-0103.0.0": {
+   "name": "Maximum travel range: Modulo format",
+   "unit": "° ",
+   "attribute": 1678901249,
+   "data": "360.0000",
+   "min": "0.0000",
+   "max": "107374.1823",
+   "maxListLength": 0
+  },
+  "S-0-0113.0.0": {
+   "name": "Motor basic data: Max. motor speed",
+   "unit": "Rev/min",
+   "attribute": 1678901249,
+   "data": "9000.0000",
+   "min": "0.0001",
+   "max": "250000.0000",
+   "maxListLength": 0
+  },
+  "S-0-0121.0.0": {
+   "name": "Gear ratio: Motor shaft revolutions",
+   "unit": "Rev",
+   "attribute": 1611792385,
+   "data": "1",
+   "min": "1",
+   "max": "4294967295",
+   "maxListLength": 0
+  },
+  "S-0-0122.0.0": {
+   "name": "Gear ratio: Driving shaft revolutions",
+   "unit": "Rev",
+   "attribute": 1611792385,
+   "data": "1",
+   "min": "1",
+   "max": "4294967295",
+   "maxListLength": 0
+  },
+  "S-0-0123.0.0": {
+   "name": "Feed constant: Value",
+   "unit": "mm/Rev",
+   "attribute": 1678901249,
+   "data": "10.0000",
+   "min": "0.0001",
+   "max": "107374.1823",
+   "maxListLength": 0
+  },
+  "S-0-0138.0.0": {
+   "name": "Acceleration limitation: Bipolar profile limit value",
+   "unit": "rad/s² ",
+   "attribute": 1125253121,
+   "data": "0.000",
+   "min": "0.000",
+   "max": "628318.528",
+   "maxListLength": 0
+  },
+  "S-0-0141.0.0": {
+   "name": "Motor identification: Type",
+   "unit": "--",
+   "attribute": 4456449,
+   "data": "MS2S02-A0BYN-IMHG0-NNDNN-NN",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 80
+  },
+  "S-0-0142.0.0": {
+   "name": "Application: Type",
+   "unit": "--",
+   "attribute": 4456449,
+   "data": "default",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 40
+  },
+  "S-0-0147.0.0": {
+   "name": "Homing function: Configuration",
+   "unit": "--",
+   "attribute": 65537,
+   "data": "0b0000.0000.0010.0100",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0159.0.0": {
+   "name": "Position controller, monitor: Following error window",
+   "unit": "° ",
+   "attribute": 68288513,
+   "data": "100.0000",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0160.0.0": {
+   "name": "Acceleration data scaling: Type",
+   "unit": "--",
+   "attribute": 1610678273,
+   "data": "0b0000.0000.0000.0010",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0277.0.0": {
+   "name": "Encoder function and properties ENC_1: Value",
+   "unit": "--",
+   "attribute": 1610678273,
+   "data": "0b0000.0000.0100.0000",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0278.0.0": {
+   "name": "Maximum travel range: Absolute format",
+   "unit": "° ",
+   "attribute": 1679949825,
+   "data": "36000.0000",
+   "min": "0.0000",
+   "max": "107374.1823",
+   "maxListLength": 0
+  },
+  "S-0-0380.0.0": {
+   "name": "Inverter DC bus: Voltage, actual value",
+   "unit": "V",
+   "attribute": 1897988097,
+   "data": "166.8",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0383.0.0": {
+   "name": "Motor temperature sensor: Actual value",
+   "unit": "°C",
+   "attribute": 1897988097,
+   "data": "30.3",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0384.0.0": {
+   "name": "Device temperature: Heat sink",
+   "unit": "°C",
+   "attribute": 1897988097,
+   "data": "33.2",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0403.0.0": {
+   "name": "Homing status: Feedback value status",
+   "unit": "--",
+   "attribute": 1879113729,
+   "data": "0b0000.0000.0000.0000",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0109.0.0": {
+   "name": "Motor basic data: Peak current",
+   "unit": "A",
+   "attribute": 1662124033,
+   "data": "1.800",
+   "min": "0.000",
+   "max": "20000.000",
+   "maxListLength": 0
+  },
+  "S-0-0110.0.0": {
+   "name": "Inverter type data: Peak current",
+   "unit": "A",
+   "attribute": 1930559489,
+   "data": "6.900",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0111.0.0": {
+   "name": "Motor basic data: Motor rated current",
+   "unit": "A",
+   "attribute": 1662124033,
+   "data": "0.520",
+   "min": "0.000",
+   "max": "20000.000",
+   "maxListLength": 0
+  },
+  "S-0-0030.0.0": {
+   "name": "Electronic type plate DEVICE: Manufacturer software version",
+   "unit": "--",
+   "attribute": 1883504641,
+   "data": "FWA-XD1-AXS-V-0610N-NN-00",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 56
+  },
+  "P-0-0109.0.0": {
+   "name": "Torque/force limitation: Peak limit value",
+   "unit": "%",
+   "attribute": 17891329,
+   "data": "3276.7",
+   "min": "0.0",
+   "max": "354.3",
+   "maxListLength": 0
+  },
+  "P-0-0051.0.0": {
+   "name": "Motor basic data: Torque/force constant",
+   "unit": "Nm/A",
+   "attribute": 1645281281,
+   "data": "0.52",
+   "min": "0.01",
+   "max": "655.35",
+   "maxListLength": 0
+  },
+  "P-0-0440.0.0": {
+   "name": "Motor current control: Absolute output current value",
+   "unit": "A",
+   "attribute": 1931608065,
+   "data": "0.001",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "P-0-0442.0.0": {
+   "name": "Torque/force limitation: Positive limit",
+   "unit": "%",
+   "attribute": 1897988097,
+   "data": "352.3",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "P-0-0443.0.0": {
+   "name": "Torque/force limitation: Negative limit",
+   "unit": "%",
+   "attribute": 1897988097,
+   "data": "-352.3",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "P-0-0444.0.0": {
+   "name": "Torque/force limitation: Effective peak value",
+   "unit": "%",
+   "attribute": 1897988097,
+   "data": "352.3",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0201.0.0": {
+   "name": "Motor temperature monitoring: Warning threshold",
+   "unit": "°C",
+   "attribute": 1092681729,
+   "data": "140.0",
+   "min": "-50.0",
+   "max": "400.0",
+   "maxListLength": 0
+  },
+  "S-0-0204.0.0": {
+   "name": "Motor temperature monitoring: Shutdown threshold",
+   "unit": "°C",
+   "attribute": 1629552641,
+   "data": "145.0",
+   "min": "-50.0",
+   "max": "400.0",
+   "maxListLength": 0
+  },
+  "S-0-1300.0.3": {
+   "name": "Electronic type plate DEVICE: Sercos Vendor Code",
+   "unit": "--",
+   "attribute": 1880162305,
+   "data": "100",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-1300.0.4": {
+   "name": "Electronic type plate DEVICE: Manufacturer device name",
+   "unit": "--",
+   "attribute": 1883504641,
+   "data": "XCS2-W0007FBN-01NETT0ECNN-S0610N2NNNN0NN",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 56
+  },
+  "S-0-1300.0.5": {
+   "name": "Electronic type plate DEVICE: Vendor Device ID",
+   "unit": "--",
+   "attribute": 1883504641,
+   "data": "XCS",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 56
+  },
+  "S-0-1300.0.9": {
+   "name": "Electronic type plate DEVICE: Manufacturer software version",
+   "unit": "--",
+   "attribute": 1883504641,
+   "data": "FWA-XD1-AXS-V-0610N-NN-00",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 56
+  },
+  "S-0-1300.0.11": {
+   "name": "Electronic type plate DEVICE: Order number",
+   "unit": "--",
+   "attribute": 1883504641,
+   "data": "R911426583",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 56
+  },
+  "S-0-1300.0.12": {
+   "name": "Electronic type plate DEVICE: Serial Number",
+   "unit": "--",
+   "attribute": 1883504641,
+   "data": "1321002176945",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 56
+  },
+  "P-0-0190.0.0": {
+   "name": "Operating hours: Control section",
+   "unit": "s",
+   "attribute": 1897005057,
+   "data": "1112035.4",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-1707.0.1": {
+   "name": "Power supply DC bus: Voltage actual value",
+   "unit": "V",
+   "attribute": 1897988097,
+   "data": "166.8",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0043.0.0": {
+   "name": "Axis polarity: Velocity",
+   "unit": "--",
+   "attribute": 1610678273,
+   "data": "0b0000.0000.0000.0000",
+   "min": "0b0000.0000.0000.0000",
+   "max": "0b0000.0000.0000.0111",
+   "maxListLength": 0
+  },
+  "S-0-0057.0.0": {
+   "name": "Position status: Position window",
+   "unit": "° ",
+   "attribute": 68288513,
+   "data": "0.1000",
+   "min": "0.0000",
+   "max": "36000.0000",
+   "maxListLength": 0
+  },
+  "S-0-0036.0.0": {
+   "name": "Target velocity",
+   "unit": "Rev/min",
+   "attribute": 69337089,
+   "data": "0.0000",
+   "min": "-9100.0000",
+   "max": "9100.0000",
+   "maxListLength": 0
+  },
+  "S-0-0093.0.0": {
+   "name": "Torque/force data scaling: Factor",
+   "unit": "--",
+   "attribute": 1611726849,
+   "data": "1",
+   "min": "1",
+   "max": "65535",
+   "maxListLength": 0
+  },
+  "S-0-0094.0.0": {
+   "name": "Torque/force data scaling: Exponent",
+   "unit": "--",
+   "attribute": 1612775425,
+   "data": "-1",
+   "min": "-15",
+   "max": "6",
+   "maxListLength": 0
+  },
+  "S-0-0104.0.0": {
+   "name": "Position controller: Proportional gain",
+   "unit": "1000/min",
+   "attribute": 34668545,
+   "data": "1.00",
+   "min": "0.00",
+   "max": "655.35",
+   "maxListLength": 0
+  },
+  "S-0-0124.0.0": {
+   "name": "Velocity status: Standstill window",
+   "unit": "Rev/min",
+   "attribute": 68288513,
+   "data": "20.0000",
+   "min": "0.0000",
+   "max": "9100.0000",
+   "maxListLength": 0
+  },
+  "S-0-0260.0.0": {
+   "name": "Positioning profile: Acceleration",
+   "unit": "rad/s² ",
+   "attribute": 52559873,
+   "data": "1000.000",
+   "min": "0.000",
+   "max": "628318.528",
+   "maxListLength": 0
+  },
+  "S-0-0393.0.0": {
+   "name": "Positioning profile: Command value mode",
+   "unit": "--",
+   "attribute": 65537,
+   "data": "0b0000.0000.0000.0010",
+   "min": "0b0000.0000.0000.0000",
+   "max": "0b0000.0000.0000.0111",
+   "maxListLength": 0
+  },
+  "S-0-0115.0.0": {
+   "name": "Encoder function and properties ENC_2: Value",
+   "unit": "--",
+   "attribute": 1610678273,
+   "data": "0b0000.0000.0000.0000",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0097.0.0": {
+   "name": "Class 2 diagnostics: Mask",
+   "unit": "--",
+   "attribute": 65537,
+   "data": "0b1111.1111.1111.1111",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  },
+  "S-0-0098.0.0": {
+   "name": "Class 3 diagnostics: Mask",
+   "unit": "--",
+   "attribute": 65537,
+   "data": "0b1111.1111.1111.1111",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
+  }
+ }
+}

@@ -41,7 +41,50 @@ try:
     b.check(b.until(f"{axis(XCS)} && {axis(XMD1)} && {axis(XMD2)}"), "tree lists 2 drives with 3 axes")
     b.check(b.until(f"document.querySelector('[data-dot=\"{XMD2}\"]').classList.contains('k-error')", 10),
             "axis with F2028 has a red dot")
+    # start page: the drives table (DRIVE Connect style)
+    b.check(b.until("!$('drives-view').hidden && document.querySelectorAll('#drives-body tr.drow').length === 3"),
+            "drives table: 3 axes")
+    b.check(b.until("[...document.querySelectorAll('#drives-body tr.drow')].some(r => r.querySelector('.dcell.k-error')?.textContent.includes('F2028'))"),
+            "drives table shows F2028 in red")
+    b.js("document.querySelector('#drives-body tr.drow .twist').click()")
+    b.check(b.until("document.querySelector('#drives-body tr.plate')?.textContent.includes('XCS2-W0007FBN')"),
+            "row expands to the type plate")
+    b.check(b.js("return document.querySelector('#drives-body tr.plate').textContent.includes('MS2S02')"), "type plate shows the motor")
+    b.set_value("#drives-filter", "F2028")
+    b.check(b.until("document.querySelectorAll('#drives-body tr.drow').length === 1"), "filter by diagnosis")
+    b.set_value("#drives-filter", "")
     b.shot("1-drives")
+    # open the XCS overview from the table
+    b.js("[...document.querySelectorAll('#drives-body tr.drow')].find(r => r.textContent.includes('XCS-7260109033456')).querySelector('td:nth-child(2) .linkbtn').click()")
+    b.check(b.until("!$('page-view').hidden && $('page-title').textContent.startsWith('Overview')"), "device overview opens")
+    b.check(b.until("$('page-body').textContent.includes('MS2S02-A0BYN')"), "motor type at XD03")
+    b.check(b.until("$('page-body').textContent.includes('R911426583')"), "type plate: order number")
+    b.check(b.until("$('page-body').textContent.includes('172.31.254.1')"), "EoE IP at the bus connector")
+    b.shot("1b-device")
+    b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Axis').click()")
+    b.check(b.until("[...document.querySelectorAll('.field')].some(f => f.textContent.includes('Position') && f.querySelector('.f-ro.live'))"),
+            "axis tab: live position")
+    pos = b.js("return [...document.querySelectorAll('.field')].find(f => f.querySelector('.f-label').textContent === 'Position').querySelector('.f-ro').textContent")
+    time.sleep(2.5)
+    b.check(b.js("return [...document.querySelectorAll('.field')].find(f => f.querySelector('.f-label').textContent === 'Position').querySelector('.f-ro').textContent") != pos,
+            "live position changes")
+    b.shot("1c-axis")
+    # dialogs
+    b.js("[...document.querySelectorAll('.tree .label')].find(e => e.textContent === 'Scaling').click()")
+    b.check(b.until("$('page-title').textContent.startsWith('Scaling')"), "scaling dialog opens")
+    b.check(b.until("[...document.querySelectorAll('.f-decode')].some(e => !e.hidden && e.textContent.startsWith('rotational, preferred scaling, degrees'))"),
+            "S-0-0076 decoded: rotational, degrees")
+    b.check(b.js("return [...document.querySelectorAll('.f-decode')].some(e => !e.hidden && e.textContent.includes('rev/min'))"),
+            "S-0-0044 decoded: rev/min")
+    b.shot("1d-scaling")
+    b.js("[...document.querySelectorAll('.tree .label')].find(e => e.textContent === 'Limits').click()")
+    b.check(b.until("$('page-title').textContent.startsWith('Limits') && document.querySelector('.field input.value')"), "limits dialog opens")
+    b.js("const f = [...document.querySelectorAll('.field')].find(f => f.querySelector('.f-idn').textContent === 'S-0-0091'); f.querySelector('input').id = 'vmax'")
+    b.set_value("#vmax", "2000.0000")
+    enter(b, "#vmax")
+    b.check(b.until("$('banner').classList.contains('ok') && $('banner').textContent.startsWith('S-0-0091.0.0 written: 2000')"),
+            "limit written from the dialog")
+    b.shot("1e-limits")
 
     # select the enabled XCS axis: status bar AF / OM, folders appear
     b.js(f"{axis(XCS)}.click()")
@@ -62,6 +105,7 @@ try:
     b.shot("2-folder")
 
     # search: actual values move with Live values on
+    b.js("$('auto').checked = true")
     b.set_value("#search", "S-0-0051")
     b.check(b.until("$('view-title').textContent.startsWith('Search') && document.querySelector('#params-body td.idn')?.textContent === 'S-0-0051.0.0'"),
             "search by IDN")
