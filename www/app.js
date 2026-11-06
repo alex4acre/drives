@@ -165,9 +165,10 @@ async function fillAxis(drv, ax, ul) {
   }
   const have = new Set(idns);
   for (const [label, title, open] of [
-    ["Overview", "Device and axis overview: connectors, type plate, live actual values", () => openOverview()],
+    ["Overview", "Device and axis overview: type plate, connectors, state, live actual values", () => openOverview()],
     ["Scaling", "Dialog: units of position, velocity, acceleration, torque; gear and feed constant", () => openDialog("scaling")],
-    ["Limits", "Dialog: travel range, velocity, acceleration, torque and current limits", () => openDialog("limits")],
+    ["Limits", "Motion limit values and current limitation", () => openDialog("limits")],
+    ["Master communication", "EtherCAT state, timing, control and status word, process data", () => openDialog("mastercomm")],
   ]) {
     const n = node(label, { depth: 2, leaf: true, title, onclick: (_, row) => { selectAxis(drv, ax, row.closest("li").parentElement.previousElementSibling, true); markSelected(row); open(); } });
     n.firstChild.dataset.page = label.toLowerCase();

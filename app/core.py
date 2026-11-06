@@ -187,7 +187,7 @@ class Core:
                     except BusError:
                         props = {}
                     ax.update({"hardware": props.get("hw", ""), "firmware": props.get("fw", ""),
-                               "ip": props.get("ip", ""), "ethercat": props.get("ec-addr", "")})
+                               "ip": props.get("ip", ""), "ethercat": props.get("ec-addr", ""), "mac": props.get("mac", "")})
                     if props.get("hw") and not info.get("deviceType"):
                         item["deviceType"] = props["hw"].split("-")[0]       # "XCS2-W0007" -> "XCS2"
                     if props.get("ifc") and not item["interface"]:

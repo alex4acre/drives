@@ -67,16 +67,20 @@ try:
     b.js("[...document.querySelectorAll('#drives-body tr.drow')].find(r => r.textContent.includes('XCS-7260109033456')).querySelector('td:nth-child(2) .linkbtn').click()")
     b.check(b.until("!$('page-view').hidden && $('page-title').textContent.startsWith('Overview')"), "device overview opens")
     b.check(b.until("$('page-body').textContent.includes('MS2S02-A0BYN')"), "motor type at XD03")
-    b.check(b.until("$('page-body').textContent.includes('R911426583')"), "type plate: order number")
+    b.check(b.until("[...document.querySelectorAll('#page-body output')].some(x => x.textContent === 'R911426583')"), "type plate: order number")
+    b.check(b.js("return !document.querySelector('#page-body svg')"), "no drawings on the device tab")
+    b.check(b.until("document.querySelector('#page-body meter') && [...document.querySelectorAll('table.de-conn td')].some(td => td.textContent.includes('Operational'))"),
+            "meters and EtherCAT state at XF21/22")
     b.check(b.until("$('page-body').textContent.includes('172.31.254.1')"), "EoE IP at the bus connector")
     b.shot("1b-device")
     b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Axis').click()")
-    b.check(b.until("[...document.querySelectorAll('.field')].some(f => f.textContent.includes('Position') && f.querySelector('.f-ro.live'))"),
-            "axis tab: live position")
-    pos = b.js("return [...document.querySelectorAll('.field')].find(f => f.querySelector('.f-label').textContent === 'Position').querySelector('.f-ro').textContent")
+    POS = "[...document.querySelectorAll('table.de-t tr')].find(r => r.querySelector('th')?.textContent === 'Position' && r.querySelector('output.live'))"
+    b.check(b.until(POS + "?.querySelector('output').textContent.match(/\\d/)"), "axis tab: live position")
+    pos = b.js(f"return {POS}.querySelector('output').textContent")
     time.sleep(2.5)
-    b.check(b.js("return [...document.querySelectorAll('.field')].find(f => f.querySelector('.f-label').textContent === 'Position').querySelector('.f-ro').textContent") != pos,
-            "live position changes")
+    b.check(b.js(f"return {POS}.querySelector('output').textContent") != pos, "live position changes")
+    b.check(b.until("[...document.querySelectorAll('output.de-out')].some(o => o.textContent.startsWith('In operation, torque on'))"),
+            "axis state decoded from P-0-0115")
     b.shot("1c-axis")
     # Scaling dialog in DRIVE Engineering's layout: values of the XCS2 on the X3 (rotary, deg, absolute, motor shaft, rpm, %)
     b.js("[...document.querySelectorAll('.tree .label')].find(e => e.textContent === 'Scaling').click()")
@@ -117,13 +121,28 @@ try:
     b.js(f"{axis(XCS)}.click()")
     b.check(b.until("$('st-om').classList.contains('on')"), "back on the XCS axis")
     b.js("[...document.querySelectorAll('.tree .label')].find(e => e.textContent === 'Limits').click()")
-    b.check(b.until("$('page-title').textContent.startsWith('Limits') && document.querySelector('.field input.value')"), "limits dialog opens")
-    b.js("const f = [...document.querySelectorAll('.field')].find(f => f.querySelector('.f-idn').textContent === 'S-0-0091'); f.querySelector('input').id = 'vmax'")
+    VMAX = "[...document.querySelectorAll('table.de-t tr')].find(r => r.querySelector('th')?.title.includes('(S-0-0091)'))?.querySelector('input')"
+    b.check(b.until(f"$('page-title').textContent.startsWith('Limits') && {VMAX}?.value && !{VMAX}.readOnly"), "limits dialog opens, S-0-0091 editable")
+    b.js(f"const i = {VMAX}; i.id = 'vmax'")
     b.set_value("#vmax", "2000.0000")
     enter(b, "#vmax")
     b.check(b.until("$('banner').classList.contains('ok') && $('banner').textContent.startsWith('S-0-0091.0.0 written: 2000')"),
             "limit written from the dialog")
     b.shot("1e-limits")
+    b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Current limitation').click()")
+    b.check(b.until("document.querySelectorAll('#page-body meter').length >= 3 && [...document.querySelectorAll('#page-body meter')].every(m => m.value > 0)"),
+            "current limitation: meters with values")
+    b.check(b.js("return [...document.querySelectorAll('fieldset.gb legend')].some(l => l.textContent === 'Current limitation active by')"),
+            "current limitation: status group")
+    b.shot("1f-current")
+    b.js("[...document.querySelectorAll('.tree .label')].find(e => e.textContent === 'Master communication').click()")
+    b.check(b.until("$('page-title').textContent.startsWith('Master communication')"), "master communication opens")
+    b.check(b.until("[...document.querySelectorAll('output.de-out')].some(o => o.textContent === 'Operational (A0007)')"), "EtherCAT state Op")
+    b.check(b.until("[...document.querySelectorAll('table.de-list td')].some(td => td.textContent === 'S-0-0047')"), "MDT list shows S-0-0047")
+    b.check(b.until("[...document.querySelectorAll('tr.de-st')].find(r => r.querySelector('th').textContent === 'Drive On')?.querySelector('input').checked"),
+            "control word: Drive On")
+    b.check(b.js("return !document.querySelector('tr.de-st.alarm')"), "no communication error shown")
+    b.shot("1g-mastercomm")
 
     # select the enabled XCS axis: status bar AF / OM, folders appear
     b.js(f"{axis(XCS)}.click()")
@@ -146,11 +165,12 @@ try:
     # search: actual values move with Live values on
     b.js("$('auto').checked = true")
     b.set_value("#search", "S-0-0051")
-    b.check(b.until("$('view-title').textContent.startsWith('Search') && document.querySelector('#params-body td.idn')?.textContent === 'S-0-0051.0.0'"),
+    ROW = "[...document.querySelectorAll('#params-body tr')].find(r => r.querySelector('td.idn')?.textContent === 'S-0-0051.0.0')"
+    b.check(b.until(f"$('view-title').textContent.startsWith('Search') && {ROW}"),
             "search by IDN")
-    first = b.js("return document.querySelector('#params-body td.val').textContent")
+    first = b.js(f"return {ROW}.querySelector('td.val').textContent")
     time.sleep(2.5)
-    b.check(b.js("return document.querySelector('#params-body td.val').textContent") != first, "live value changes")
+    b.check(b.js(f"return {ROW}.querySelector('td.val').textContent") != first, "live value changes")
     b.set_value("#search", "switching frequency")
     b.check(b.until("[...document.querySelectorAll('#params-body td.idn')].some(e => e.textContent === 'P-0-0001.0.0')"),
             "search by name")

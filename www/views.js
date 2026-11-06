@@ -2,8 +2,7 @@
 // Drive Engineering, stage 2: the pages that show a few chosen parameters instead of long lists
 //   - Drives: one row per axis like DRIVE Connect's Drive Overview (type, axis, diagnosis, interface, state),
 //     a row expands to the type plate
-//   - Axis overview: Device tab (drive drawing with its connectors) and Axis tab (live actual values, limits)
-//   - Dialogs: Scaling, Limits
+//   - the axis pages (Overview, Scaling, Limits, Master communication) are in pages.js and de.js
 // Parameters and names as read from the XCS2-W0007 (AXS-V-0610) on the X3, 2026-11-06.
 // Uses api(), banner(), $(), el(), svg() and the state S from app.js (loaded after this file's functions are used).
 
@@ -16,68 +15,9 @@ const TYPE_PLATE = [
   ["S-0-0030", "Firmware"], ["S-0-0141", "Motor"], ["P-0-0190", "Operating hours"],
 ];
 
-// Device tab: the connectors of a ctrlX DRIVE as DRIVE Engineering shows them (manual Fig. 125, XCS),
-// each with the values behind it and the page it opens.
-const CONNECTORS = [
-  { id: "XD01", title: "Mains connection", side: "left", y: 330, idns: [["S-0-1707.0.1", "DC bus (supply)"]], open: "folder:Power supply" },
-  { id: "XD02", title: "DC bus connection", side: "left", y: 70, idns: [["S-0-0380", "DC bus voltage"]], open: "folder:Power supply" },
-  { id: "XD03", title: "Motor", side: "left", y: 270, idns: [["S-0-0141", "Type"], ["S-0-0111", "Rated current"], ["S-0-0383", "Temperature"]], open: "folder:Motor, drive mechanics, measuring systems" },
-  { id: "XG20", title: "Motor encoder", side: "right", y: 290, idns: [["S-0-0051", "Position"], ["S-0-0040", "Velocity"]], open: "folder:Motor, drive mechanics, measuring systems" },
-  { id: "XF21/22", title: "Master communication", side: "right", y: 190, idns: [], props: true, open: "folder:Master communication" },
-  { id: "XG31", title: "Local I/Os", side: "right", y: 110, idns: [], open: "folder:Local I/Os" },
-];
-
-const AXIS_TAB = [
-  { title: "Actual values", live: true, rows: [["S-0-0051", "Position"], ["S-0-0040", "Velocity"], ["S-0-0084", "Torque/force"],
-    ["P-0-0440", "Output current"], ["S-0-0380", "DC bus voltage"], ["S-0-0383", "Motor temperature"], ["S-0-0384", "Heat sink temperature"]] },
-  { title: "Operation", rows: [["S-0-0032", "Primary operation mode"], ["S-0-0142", "Application type"], ["S-0-0403", "Position feedback status"]] },
-  { title: "Limits", link: "dialog:limits", rows: [["S-0-0091", "Max. velocity"], ["S-0-0092", "Torque/force limit, bipolar"],
-    ["S-0-0049", "Travel range, positive"], ["S-0-0050", "Travel range, negative"]] },
-  { title: "Scaling", link: "dialog:scaling", rows: [["S-0-0076", "Position scaling"], ["S-0-0044", "Velocity scaling"], ["S-0-0123", "Feed constant"]] },
-];
-
-const DIALOGS = {
-  scaling: {
-    title: "Scaling (unit values)",
-    hint: "How the drive shows and takes positions, velocities, accelerations and torques. The type parameters are bit fields; the line under each tells what they mean.",
-    sections: [
-      { title: "Position", rows: ["S-0-0076", "S-0-0077", "S-0-0078", "S-0-0079", "S-0-0103", "S-0-0278"] },
-      { title: "Velocity", rows: ["S-0-0044", "S-0-0045", "S-0-0046"] },
-      { title: "Acceleration", rows: ["S-0-0160", "S-0-0161"] },
-      { title: "Torque/force", rows: ["S-0-0086", "S-0-0093", "S-0-0094"] },
-      { title: "Mechanics and polarity", rows: ["S-0-0121", "S-0-0122", "S-0-0123", "S-0-0055", "S-0-0043", "S-0-0085"] },
-    ],
-  },
-  limits: {
-    title: "Limits",
-    hint: "Limit values of the axis. Blue values are what the drive applies right now (read-only, updated live); grey fields are write-protected in the current mode.",
-    sections: [
-      { title: "Travel range", rows: ["S-0-0049", "S-0-0050", "S-0-0278"] },
-      { title: "Velocity", rows: ["S-0-0091", "S-0-0113"] },
-      { title: "Acceleration", rows: ["S-0-0138"] },
-      { title: "Torque/force", rows: ["S-0-0092", "S-0-0082", "S-0-0083", "P-0-0109"], live: ["P-0-0442", "P-0-0443", "P-0-0444"] },
-      { title: "Current", rows: ["S-0-0111", "S-0-0109", "S-0-0110"] },
-      { title: "Monitoring windows", rows: ["S-0-0159", "S-0-0057", "S-0-0124", "S-0-0201", "S-0-0204"] },
-    ],
-  },
-};
-
 // --- bit fields (Sercos scaling types) ------------------------------------------------------------------
 
-const DECODE = {
-  "S-0-0076.0.0": (w) => scaling(w, "position"),
-  "S-0-0044.0.0": (w) => scaling(w, "velocity"),
-  "S-0-0160.0.0": (w) => scaling(w, "acceleration"),
-  "S-0-0086.0.0": (w) => {
-    const m = w & 7;
-    const kind = { 0: "percentage", 1: "linear (force)", 2: "rotational (torque)" }[m] || "reserved";
-    if (m === 0) return "Percentage scaling (% of the motor's rated torque/force)";
-    return `${kind}, ${w & 8 ? "parameter scaling" : "preferred scaling"}, ${w & 16 ? "lbf / in·lbf" : "N / Nm"}, ` +
-      `${w & 64 ? "at the load" : "at the motor shaft"}`;
-  },
-  "S-0-0055.0.0": (w) => polarity(w), "S-0-0043.0.0": (w) => polarity(w), "S-0-0085.0.0": (w) => polarity(w),
-};
-
+// the meaning of a Sercos scaling type word (S-0-0076, S-0-0044, S-0-0160)
 function scaling(w, what) {
   const m = w & 7;
   if (m === 0) return "No scaling";
@@ -89,10 +29,6 @@ function scaling(w, what) {
   const parts = [kind, w & 8 ? "parameter scaling" : "preferred scaling", unit, w & 64 ? "at the load" : "at the motor shaft"];
   if (what === "position") parts.push(w & 128 ? "modulo" : "absolute");
   return parts.join(", ");
-}
-
-function polarity(w) {
-  return w ? "Inverted (bit pattern " + w.toString(2) + ")" : "Not inverted";
 }
 
 function parseIntText(t) {
@@ -118,7 +54,7 @@ async function readIdns(drive, sub, idns) {
   return out;
 }
 
-// One shown value: { el, label } per IDN; a page registers its fields here so live updates and writes find them.
+// The page's listeners per IDN; a page registers them here so live updates and writes find them.
 const P = { fields: {}, live: [], gen: 0, key: "" };
 
 function resetPage() {
@@ -135,77 +71,6 @@ function fieldValue(p) {
 
 function showValue(idn, p) {
   for (const f of P.fields[idn] || []) f(p);
-}
-
-// A label/value/unit row; editable when the parameter can be written (Enter writes, Esc undoes).
-function fieldRow(idn, label, opts = {}) {
-  idn = full(idn);
-  const row = el("div", "field");
-  const lab = el("span", "f-label", label || S.catalog.names[idn] || idn);
-  const val = el("span", "f-value");
-  const unit = el("span", "f-unit");
-  const id = el("span", "f-idn", idn.replace(/\.0\.0$/, ""));
-  id.title = "Parameter " + idn;
-  const dec = el("div", "f-decode");
-  dec.hidden = true;
-  row.append(lab, val, unit, id, dec);
-  const render = (p) => {
-    if (!p) return;
-    if (!label) lab.textContent = p.name || lab.textContent;
-    lab.title = `${p.name || ""} (${idn})`;
-    unit.textContent = p.unit || "";
-    unit.title = "Unit";
-    if (p.error) {
-      val.replaceChildren(el("span", "f-err", "not readable"));
-      val.title = p.error;
-    } else {
-      const attr = p.attribute || {};
-      const input = val.querySelector("input");
-      if (input && (input === document.activeElement || input.classList.contains("dirty"))) return;
-      if (!opts.readonly && !attr.readonly && !attr.command && !p.list) {
-        const inp = el("input", "value");
-        inp.value = String(p.value ?? "");
-        inp.dataset.orig = inp.value;
-        inp.title = `Edit and press Enter to write ${idn} to the drive (Esc: undo). ${lockTitle(attr)}`;
-        if (protectedNow(attr)) inp.classList.add("locked");
-        inp.oninput = () => inp.classList.toggle("dirty", inp.value !== inp.dataset.orig);
-        inp.onkeydown = async (ev) => {
-          if (ev.key === "Escape") { inp.value = inp.dataset.orig; inp.classList.remove("dirty", "bad"); }
-          if (ev.key !== "Enter") return;
-          inp.disabled = true;
-          try {
-            const np = await api("PUT", axisUrl(S.sel.drive, S.sel.sub) + "/params/" + encodeURIComponent(idn), { value: inp.value });
-            if (np.error) throw new Error(np.error);
-            inp.classList.remove("dirty", "bad");
-            inp.blur();
-            showValue(idn, np);
-            banner(`${idn} written: ${np.value}${np.unit ? " " + np.unit : ""}`, true);
-          } catch (e) {
-            inp.classList.add("bad");
-            inp.title = "Not written: " + e.message;
-            banner(`${idn} not written: ${e.message}`);
-          } finally {
-            inp.disabled = false;
-          }
-        };
-        val.replaceChildren(inp);
-      } else {
-        const span = el("span", opts.live ? "f-ro live" : "f-ro", fieldValue(p));
-        span.title = opts.live ? "Value the drive applies now (updated live)" : "Read-only";
-        val.replaceChildren(span);
-      }
-    }
-    const decode = DECODE[idn];
-    const w = decode && !p.error ? parseIntText(p.value) : null;
-    dec.hidden = w === null;
-    if (w !== null) {
-      dec.textContent = decode(w);
-      dec.title = "Meaning of the bits (Sercos definition)";
-    }
-  };
-  (P.fields[idn] = P.fields[idn] || []).push(render);
-  if (opts.live) P.live.push(idn);
-  return row;
 }
 
 async function fillPage(idns) {
@@ -229,19 +94,6 @@ async function pageLive() {
   for (const [idn, p] of Object.entries(ps)) if (!p.error) showValue(idn, p);
 }
 
-function section(title, link) {
-  const sec = el("section", "pcard");
-  const h = el("h3", "", title);
-  if (link) {
-    const a = el("button", "linkbtn", "Open ›");
-    a.title = `Open ${link.startsWith("dialog:") ? DIALOGS[link.slice(7)].title : link.slice(7)}`;
-    a.onclick = () => openLink(link);
-    h.appendChild(a);
-  }
-  sec.appendChild(h);
-  return sec;
-}
-
 function openLink(link) {
   if (link.startsWith("dialog:")) return openDialog(link.slice(7));
   if (link.startsWith("folder:")) {
@@ -260,146 +112,13 @@ function pageHead(title, hint) {
   $("page-hint").hidden = !hint;
 }
 
-// --- axis overview ---------------------------------------------------------------------------------------
-
-let overviewTab = "device";
-
-function openOverview(tab) {
-  if (!S.sel) return;
-  overviewTab = tab || overviewTab;
-  resetPage();
-  showPanel("page-view");
-  markPage("overview");
-  pageHead("Overview – " + S.sel.label);
-  const body = $("page-body");
-  body.replaceChildren();
-  const tabs = el("div", "tabs");
-  for (const [id, label, hint] of [["device", "Device", "The drive with its connectors and type plate"],
-    ["axis", "Axis", "Actual values, operation and limits of the axis"]]) {
-    const b = el("button", "tab" + (overviewTab === id ? " on" : ""), label);
-    b.title = hint;
-    b.onclick = () => openOverview(id);
-    tabs.appendChild(b);
-  }
-  body.appendChild(tabs);
-  const idns = [];
-  if (overviewTab === "device") {
-    body.appendChild(deviceTab(idns));
-  } else {
-    const grid = el("div", "pgrid");
-    for (const s of AXIS_TAB) {
-      const sec = section(s.title, s.link);
-      for (const [idn, label] of s.rows) {
-        sec.appendChild(fieldRow(idn, label, { live: s.live, readonly: s.live }));
-        idns.push(idn);
-      }
-      grid.appendChild(sec);
-    }
-    body.appendChild(grid);
-  }
-  fillPage(idns);
-}
-
-function deviceTab(idns) {
-  const ax = currentAxis();
-  const wrap = el("div", "device");
-  // the drive drawing (own simple outline, not Rexroth artwork) with connector labels left and right
-  const ns = "http://www.w3.org/2000/svg";
-  const draw = document.createElementNS(ns, "svg");
-  draw.setAttribute("viewBox", "0 0 220 420");
-  draw.setAttribute("class", "drive-svg");
-  draw.setAttribute("aria-label", "Drive outline with connectors");
-  const add = (tag, attrs, text) => {
-    const e = document.createElementNS(ns, tag);
-    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-    if (text) e.textContent = text;
-    draw.appendChild(e);
-    return e;
-  };
-  add("rect", { x: 40, y: 20, width: 140, height: 380, class: "body" });
-  add("rect", { x: 120, y: 40, width: 50, height: 340, class: "front" });
-  add("rect", { x: 128, y: 52, width: 34, height: 20, class: "panel" });
-  add("text", { x: 145, y: 66, class: "panel-text", "text-anchor": "middle" }, S.status[key(S.sel.drive, S.sel.sub)]?.state || "--");
-  add("text", { x: 80, y: 44, class: "type", "text-anchor": "middle" }, (ax && ax.hardware) || "ctrlX DRIVE");
-  for (const c of CONNECTORS) {
-    const x = c.side === "left" ? 40 : 180;
-    add("rect", { x: c.side === "left" ? 40 : 162, y: c.y - 8, width: 18, height: 16, class: "conn" });
-    add("text", { x: c.side === "left" ? 64 : 156, y: c.y + 4, class: "conn-label", "text-anchor": c.side === "left" ? "start" : "end" }, c.id);
-    add("line", { x1: x, y1: c.y, x2: c.side === "left" ? 0 : 220, y2: c.y, class: "lead" });
-  }
-  const left = el("div", "callouts");
-  const right = el("div", "callouts");
-  for (const c of CONNECTORS) {
-    const box = el("div", "callout");
-    box.style.order = String(c.y);
-    const head = el("button", "linkbtn callout-title", `${c.id}  ${c.title}`);
-    head.title = `${c.title} (${c.id}): open its parameters`;
-    head.onclick = () => openLink(c.open);
-    box.appendChild(head);
-    for (const [idn, label] of c.idns) {
-      const live = ["S-0-0380", "S-0-1707.0.1", "S-0-0383", "S-0-0051", "S-0-0040"].includes(idn);
-      box.appendChild(fieldRow(idn, label, { live, readonly: true }));
-      idns.push(idn);
-    }
-    if (c.props && ax) {
-      for (const [label, value] of [["Protocol", "EtherCAT, " + (currentDrive()?.commProtocol || "")],
-        ["Interface", currentDrive()?.interface || "-"], ["EoE IP", ax.ip || "-"], ["EtherCAT address", ax.ethercat || "-"]]) {
-        const r = el("div", "field");
-        const l = el("span", "f-label", label);
-        const v = el("span", "f-ro", value);
-        v.title = label + " (from DRIVE Connect)";
-        r.append(l, v);
-        box.appendChild(r);
-      }
-    }
-    (c.side === "left" ? left : right).appendChild(box);
-  }
-  const plate = section("Type plate");
-  for (const [idn, label] of TYPE_PLATE) {
-    plate.appendChild(fieldRow(idn, label, { readonly: true }));
-    idns.push(idn);
-  }
-  const heat = section("Device");
-  heat.appendChild(fieldRow("S-0-0384", "Heat sink temperature", { live: true, readonly: true }));
-  idns.push("S-0-0384");
-  const side = el("div", "device-side");
-  side.append(plate, heat);
-  wrap.append(left, draw, right, side);
-  return wrap;
-}
-
-// --- dialogs ---------------------------------------------------------------------------------------------
+// --- dialogs (pages.js, de.js) ------------------------------------------------------------------------------
 
 function openDialog(id) {
-  if (id === "scaling") return openScaling();          // DRIVE Engineering layout (de.js)
-  const dlg = DIALOGS[id];
-  if (!dlg || !S.sel) return;
-  resetPage();
-  showPanel("page-view");
-  markPage(id);
-  pageHead(dlg.title + " – " + S.sel.label, dlg.hint);
-  const body = $("page-body");
-  body.replaceChildren();
-  const grid = el("div", "pgrid");
-  const idns = [];
-  for (const s of dlg.sections) {
-    const sec = section(s.title);
-    for (const idn of s.rows) {
-      sec.appendChild(fieldRow(idn));
-      idns.push(idn);
-    }
-    for (const idn of s.live || []) {
-      sec.appendChild(fieldRow(idn, null, { live: true, readonly: true }));
-      idns.push(idn);
-    }
-    grid.appendChild(sec);
-  }
-  body.appendChild(grid);
-  const all = el("button", "linkbtn", "Show these parameters as a list ›");
-  all.title = "The same parameters in the parameter table (all columns, min/max)";
-  all.onclick = () => openView(null, { kind: "folder", title: dlg.title, idns: idns.map(full) });
-  body.appendChild(all);
-  fillPage(idns);
+  if (id === "scaling") return openScaling();
+  if (id === "limits") return openLimits();
+  if (id === "mastercomm") return openMasterComm();
+  return openOverview();
 }
 
 // --- drives table (DRIVE Connect style) -------------------------------------------------------------------

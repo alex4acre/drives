@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MIT
-// Drive Engineering: dialogs in the layout of ctrlX DRIVE Engineering (framed groups, radio buttons and check boxes
-// bound to parameter bits, compact value boxes with units), drawn in ctrlX OS colours.
+// Drive Engineering: the controls of the dialog pages and the Scaling dialog.
 //
-// Scaling dialog = DRIVE Engineering's "Axis mechanics / scaling" (functions manual R911425358, Fig. 326 and 327).
+// Pages group their parameters like ctrlX DRIVE Engineering does, but drawn with plain HTML: each group is a
+// <fieldset> holding a table (Setting | Value | Unit). Bits are radio buttons and check boxes, status bits are
+// disabled check boxes, loads and temperatures are <meter>s, decoded values are <output>s. No drawings.
+// Every control is bound to parameter bits or values; a write takes effect at once (Enter / click).
+//
+// Scaling = DRIVE Engineering's "Axis mechanics / scaling" (functions manual R911425358, Fig. 326 and 327).
 // Every bit from the parameter reference R911425449 Edition 02 (ctrlX DRIVE AXS-V-06RS), e.g.
 //   S-0-0076 position scaling: bits 2-0 type (001 linear, 010 rotary, 000 incremental), 3 preferred/parameter,
 //            4 unit (linear m/in), 6 data reference (motor shaft/load), 7 absolute/modulo
@@ -12,21 +16,32 @@
 //   S-0-0208 temperature: bit 0 (°C/°F)
 //   S-0-0055 / S-0-0043 / S-0-0085 polarity: only bit 0 counts (bits 1-3 copy it); S-0-0055 bit 4 = position limits active
 //   S-0-0121 / S-0-0122 load gear (motor / output revolutions), S-0-0123 feed constant
-// Uses P, showValue, parseIntText, full, fieldValue from views.js and api, banner, el, protectedNow, S from app.js.
+// Uses P, showValue, parseIntText, full, fieldValue, openView from views.js/app.js and api, banner, el, protectedNow, S.
 
 "use strict";
 
-const DE = { vals: {}, controls: [] };          // the dialog's last read values and its controls (each has update())
+// vals: the page's last read values; controls: each has update(); idns: every parameter the page shows
+const DE = { vals: {}, controls: [], idns: new Set() };
 
 function deReset() {
   DE.vals = {};
   DE.controls = [];
+  DE.idns = new Set();
+}
+
+function deUse(idns, live) {
+  for (const i of [].concat(idns)) {
+    DE.idns.add(full(i));
+    if (live && !P.live.includes(full(i))) P.live.push(full(i));
+  }
 }
 
 function deWord(idn) {
   const p = DE.vals[full(idn)];
   return p && !p.error ? parseIntText(p.value) : null;
 }
+
+const deBit = (idn, bit) => { const w = deWord(idn); return w === null ? null : (w & bit) === bit; };
 
 function deLocked(idns) {
   return idns.some((i) => {
@@ -36,8 +51,11 @@ function deLocked(idns) {
 }
 
 function deLockTitle(idns) {
+  if (!deLocked(idns)) return "";
+  const p = idns.map((i) => DE.vals[full(i)]).find((x) => x && x.attribute && x.attribute.readonly);
+  if (p) return "Read-only parameter";
   const mode = (S.status[key(S.sel.drive, S.sel.sub)] || {}).mode || "?";
-  return deLocked(idns) ? `Write-protected in the drive's current mode (${mode}); scaling is set in configuration mode (CM)` : "";
+  return `Write-protected in the drive's current mode (${mode})`;
 }
 
 // a number in the parameter's own display form ("0b0000.0000.0000.0010" stays binary with dots)
@@ -98,19 +116,109 @@ function deListen(idns) {
   }
 }
 
-// --- controls -------------------------------------------------------------------------------------------
+// --- page frame -----------------------------------------------------------------------------------------
 
+// start a page: returns its body; tabs = [[id, label, hint]], onTab(id) reopens the page on that tab
+function dePage(page, title, hint, tabs, current, onTab) {
+  resetPage();
+  deReset();
+  showPanel("page-view");
+  markPage(page);
+  pageHead(title + " – " + S.sel.label, hint);
+  const body = $("page-body");
+  body.replaceChildren();
+  if (tabs) {
+    const bar = el("div", "tabs");
+    bar.setAttribute("role", "tablist");
+    for (const [id, label, h] of tabs) {
+      const b = el("button", "tab" + (current === id ? " on" : ""), label);
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", String(current === id));
+      b.title = h;
+      b.onclick = () => onTab(id);
+      bar.appendChild(b);
+    }
+    body.appendChild(bar);
+  }
+  return body;
+}
+
+// finish a page: "show as list" link, then read every parameter the page uses
+function deFinish(body, listTitle) {
+  const idns = [...DE.idns];
+  if (listTitle) {
+    const all = el("button", "linkbtn", "Show these parameters as a list ›");
+    all.title = "The same parameters in the parameter table (all columns, min/max)";
+    all.onclick = () => openView(null, { kind: "folder", title: listTitle, idns });
+    body.appendChild(all);
+  }
+  deListen(idns);
+  deUpdate();
+  fillPage(idns);
+}
+
+// a grid of groups (cards side by side, wrapping on narrow screens)
+function deGrid(...groups) {
+  const g = el("div", "de-grid");
+  for (const x of groups) if (x) g.appendChild(x);
+  return g;
+}
+
+// --- groups and rows ------------------------------------------------------------------------------------
+
+// A framed group. Table rows (<tr>) go into the group's table (Setting | Value | Unit); other elements are
+// added as they are. opts (optional first argument): { link: [text, fn, hint], wide: true, note: text }
 function gb(title, ...children) {
-  const f = el("fieldset", "gb");
-  f.appendChild(el("legend", "", title));
-  for (const c of children) if (c) f.appendChild(c);
+  let opts = {};
+  if (children.length && children[0] && !(children[0] instanceof Node)) opts = children.shift();
+  const f = el("fieldset", "gb" + (opts.wide ? " wide" : ""));
+  const lg = el("legend", "", title);
+  f.appendChild(lg);
+  if (opts.link) {
+    const [text, fn, hint] = opts.link;
+    const a = el("button", "linkbtn gb-link", text + " ›");
+    a.title = hint || text;
+    a.onclick = fn;
+    lg.append(" ", a);
+  }
+  let tbody = null;
+  for (const c of children) {
+    if (!c) continue;
+    if (c.tagName === "TR") {
+      if (!tbody) {
+        const t = el("table", "de-t");
+        tbody = el("tbody");
+        t.appendChild(tbody);
+        f.appendChild(t);
+      }
+      tbody.appendChild(c);
+    } else {
+      tbody = null;
+      f.appendChild(c);
+    }
+  }
+  if (opts.note) f.appendChild(el("p", "gb-note", opts.note));
   return f;
+}
+
+// a row with a label and any control (radios, check box, select, output) across the value and unit columns
+function tRow(label, control, hint) {
+  const tr = el("tr");
+  const th = el("th", "", label);
+  th.scope = "row";
+  const td = el("td");
+  td.colSpan = 2;
+  td.appendChild(control);
+  tr.append(th, td);
+  if (hint) tr.title = hint;
+  return tr;
 }
 
 let radioSeq = 0;
 
 // radio buttons for the bits in mask of one or several parameters; "not uniform" when they differ
 function deRadios({ idns, mask, options, notUniform, when, hint }) {
+  deUse(idns);
   const box = el("div", "de-radios");
   const name = "r" + (radioSeq += 1);
   const inputs = options.map((o) => {
@@ -120,7 +228,6 @@ function deRadios({ idns, mask, options, notUniform, when, hint }) {
     inp.name = name;
     inp.onchange = () => { if (inp.checked) deWriteBits(idns, mask, o.bits); };
     lab.append(inp, " " + o.label);
-    lab.title = `${o.label}: ${idns.map((i) => i).join(", ")} ${o.hint || ""}`.trim();
     box.appendChild(lab);
     return inp;
   });
@@ -143,14 +250,18 @@ function deRadios({ idns, mask, options, notUniform, when, hint }) {
     options.forEach((o, i) => {
       inputs[i].checked = vals.length === 1 && vals[0] === (o.bits & mask);
       inputs[i].disabled = locked || (o.when && !o.when());
-      inputs[i].parentElement.title = (deLockTitle(idns) || `Sets ${idns.join(", ")}`) + (hint ? "\n" + hint : "");
+      inputs[i].parentElement.title = `${o.label}: ` + (deLockTitle(idns) || `sets ${idns.join(", ")}`) + (hint ? "\n" + hint : "");
     });
-    if (nu) nu.checked = vals.length > 1;
+    if (nu) {
+      nu.checked = vals.length > 1;
+      nu.parentElement.hidden = vals.length <= 1;
+    }
   } });
   return box;
 }
 
 function deCheck({ idns, bit, label, hint }) {
+  deUse(idns);
   const lab = el("label", "de-radio");
   const inp = el("input");
   inp.type = "checkbox";
@@ -167,54 +278,77 @@ function deCheck({ idns, bit, label, hint }) {
   return lab;
 }
 
-// label, value box, unit (Enter writes); readonly or enabled() decide whether it can be edited
-function deValue({ idn, label, unit, readonly, enabled, prefix, hint }) {
+// label | value box | unit (Enter writes). readonly / enabled() decide whether it can be edited; live = read-only,
+// refreshed with the page's live values
+function deValue({ idn, label, unit, readonly, enabled, prefix, hint, live }) {
   idn = full(idn);
-  const row = el("div", "de-row");
-  const lab = el("span", "de-label", label);
-  const box = el("input", "de-box");
-  const u = el("span", "de-unit");
-  if (prefix) row.append(lab, el("span", "de-pm", prefix), box, u);
-  else row.append(lab, box, u);
-  box.onkeydown = async (ev) => {
-    if (ev.key === "Escape") { box.value = box.dataset.orig || ""; box.classList.remove("dirty", "bad"); }
-    if (ev.key !== "Enter") return;
-    box.disabled = true;
-    try {
-      const np = await dePut(idn, box.value);
-      box.classList.remove("dirty", "bad");
-      banner(`${idn} written: ${np.value}${np.unit ? " " + np.unit : ""}`, true);
-    } catch (e) {
-      box.classList.add("bad");
-      banner(`${idn} not written: ${e.message}`);
-    } finally {
-      box.disabled = false;
-      deUpdate();
-    }
-  };
-  box.oninput = () => box.classList.toggle("dirty", box.value !== box.dataset.orig);
+  deUse(idn, live);
+  const fixed = readonly || live;          // never editable here: plain text, not a box
+  const tr = el("tr");
+  const th = el("th", "", label);
+  th.scope = "row";
+  const td = el("td", "de-v");
+  const box = fixed ? el("output", "de-out" + (live ? " live" : "")) : el("input", "de-box");
+  if (prefix) td.append(el("span", "de-pm", prefix), box);
+  else td.append(box);
+  const u = el("td", "de-unit");
+  tr.append(th, td, u);
+  if (!fixed) {
+    box.onkeydown = async (ev) => {
+      if (ev.key === "Escape") { box.value = box.dataset.orig || ""; box.classList.remove("dirty", "bad"); }
+      if (ev.key !== "Enter" || box.readOnly) return;
+      box.disabled = true;
+      try {
+        const np = await dePut(idn, box.value);
+        box.classList.remove("dirty", "bad");
+        banner(`${idn} written: ${np.value}${np.unit ? " " + np.unit : ""}`, true);
+      } catch (e) {
+        box.classList.add("bad");
+        banner(`${idn} not written: ${e.message}`);
+      } finally {
+        box.disabled = false;
+        deUpdate();
+      }
+    };
+    box.oninput = () => box.classList.toggle("dirty", box.value !== box.dataset.orig);
+  }
   DE.controls.push({ update() {
     const p = DE.vals[idn];
     u.textContent = unit !== undefined ? (typeof unit === "function" ? unit() : unit) : (p && p.unit) || "";
+    th.title = `${(p && p.name) || S.catalog.names[idn] || ""} (${idn.replace(/\.0\.0$/, "")})`;
     if (!p) return;
+    if (fixed) {
+      box.textContent = p.error ? "not readable" : fieldValue(p);
+      box.classList.toggle("na", !!p.error);
+      box.title = `${p.name || idn} (${idn})` + (p.error ? ": " + p.error : live ? " – value the drive applies now (updated live)" : " – read-only");
+      return;
+    }
+    if (p.error) {
+      box.value = "not readable";
+      box.readOnly = true;
+      box.classList.add("ro", "na");
+      box.title = `${idn}: ${p.error}`;
+      return;
+    }
+    box.classList.remove("na");
     if (box !== document.activeElement && !box.classList.contains("dirty")) {
       box.value = fieldValue(p);
       box.dataset.orig = box.value;
     }
-    const ro = readonly || (enabled && !enabled()) || deLocked([idn]);
+    const off = enabled && !enabled();
+    const ro = off || deLocked([idn]);
     box.readOnly = ro;
     box.classList.toggle("ro", ro);
-    box.title = `${p.name || idn} (${idn})` + (ro ? (readonly ? " – read-only" : enabled && !enabled() ? " – " + (hint || "not used with this setting") : " – " + deLockTitle([idn])) : " – Enter writes it to the drive");
+    box.title = `${p.name || idn} (${idn})` + (ro ? " – " + (off ? hint || "not used with this setting" : deLockTitle([idn]))
+      : " – Enter writes it to the drive, Esc undoes");
   } });
-  lab.title = idn;
-  return row;
+  return tr;
 }
 
+// a value list as a select (bits in mask of idns); options() gives [{label, bits}]
 function deSelect({ idns, mask, options, label, hint }) {
-  const row = el("div", "de-row");
-  const lab = el("span", "de-label", label || "Unit");
+  deUse(idns);
   const sel = el("select", "de-select");
-  row.append(lab, sel);
   sel.onchange = () => {
     const o = options().find((x) => String(x.bits) === sel.value);
     if (o) deWriteBits(idns, mask, o.bits);
@@ -232,23 +366,146 @@ function deSelect({ idns, mask, options, label, hint }) {
     sel.disabled = deLocked(idns) || opts.length < 2;
     sel.title = deLockTitle(idns) || hint || `Sets ${idns.join(", ")}`;
   } });
-  return row;
+  return tRow(label || "Unit", sel, hint);
+}
+
+// a computed or decoded read-only value: fn() gives the text (or [text, cls]); idns are what it is made from
+function deOut({ label, idns = [], fn, hint, live, unit }) {
+  deUse(idns, live);
+  const tr = el("tr");
+  const th = el("th", "", label);
+  th.scope = "row";
+  const td = el("td", "de-v");
+  const out = el("output", "de-out" + (live ? " live" : ""));
+  td.appendChild(out);
+  const u = el("td", "de-unit");
+  tr.append(th, td, u);
+  tr.title = hint || (idns.length ? "From " + idns.map((i) => i.replace(/\.0\.0$/, "")).join(", ") : "");
+  DE.controls.push({ update() {
+    const ps = idns.map((i) => DE.vals[full(i)]);
+    if (ps.some((p) => !p)) { out.textContent = "…"; return; }
+    if (ps.some((p) => p.error)) { out.textContent = "not readable"; out.className = "de-out na"; return; }
+    const r = fn();
+    const [text, cls] = Array.isArray(r) ? r : [r, ""];
+    out.textContent = text ?? "–";
+    out.className = "de-out" + (live ? " live" : "") + (cls ? " " + cls : "");
+    u.textContent = typeof unit === "function" ? unit() : unit || "";
+  } });
+  return tr;
+}
+
+// a status bit: disabled check box + text; alarm = the set bit is a fault (shown red)
+function deStatus({ idn, bit, label, on, off, alarm, hint, live = true }) {
+  deUse(idn, live);
+  const tr = el("tr", "de-st");
+  const th = el("th", "", label);
+  th.scope = "row";
+  const td = el("td");
+  td.colSpan = 2;
+  const lab = el("label", "de-radio");
+  const box = el("input");
+  box.type = "checkbox";
+  box.disabled = true;
+  const text = el("output", "de-out");
+  lab.append(box, text);
+  td.appendChild(lab);
+  tr.append(th, td);
+  tr.title = `${hint ? hint + "\n" : ""}Bit ${Math.log2(bit)} of ${idn}` + (live ? " (updated live)" : "");
+  DE.controls.push({ update() {
+    const p = DE.vals[full(idn)];
+    const v = deBit(idn, bit);
+    box.checked = !!v;
+    box.indeterminate = v === null;
+    text.textContent = !p ? "…" : v === null ? "not readable" : v ? on || "yes" : off || "no";
+    tr.classList.toggle("alarm", !!(alarm && v));
+  } });
+  return tr;
+}
+
+// a load or temperature as a meter. low/high are numbers or IDNs (thresholds the drive uses); max likewise
+function deMeter({ idn, label, max = 100, low, high, live = true, hint }) {
+  const num = (x) => (typeof x === "string" ? parseFloat((DE.vals[full(x)] || {}).value) : x);
+  deUse([idn, ...[max, low, high].filter((x) => typeof x === "string")], false);
+  deUse(idn, live);
+  const tr = el("tr");
+  const th = el("th", "", label);
+  th.scope = "row";
+  const td = el("td", "de-v");
+  const wrap = el("span", "de-meter");
+  const m = el("meter");
+  m.min = 0;
+  m.optimum = 0;
+  const out = el("output", "de-out live");
+  wrap.append(m, out);
+  td.appendChild(wrap);
+  const u = el("td", "de-unit");
+  tr.append(th, td, u);
+  DE.controls.push({ update() {
+    const p = DE.vals[full(idn)];
+    if (!p) return;
+    if (p.error) { out.textContent = "not readable"; m.hidden = true; return; }
+    m.hidden = false;
+    const v = parseFloat(p.value);
+    const mx = num(max);
+    const lo = num(low);
+    const hi = num(high);
+    if (Number.isFinite(mx) && mx > 0) m.max = mx;
+    if (Number.isFinite(lo)) m.low = Math.min(lo, m.max);
+    if (Number.isFinite(hi)) m.high = Math.min(hi, m.max);
+    m.value = Number.isFinite(v) ? Math.max(0, v) : 0;
+    out.textContent = fieldValue(p);
+    u.textContent = p.unit || "";
+    const parts = [`${p.name || idn} (${idn.replace(/\.0\.0$/, "")})`];
+    if (Number.isFinite(lo)) parts.push(`warning from ${lo}` + (typeof low === "string" ? ` (${low})` : ""));
+    if (Number.isFinite(hi)) parts.push(`limit ${hi}` + (typeof high === "string" ? ` (${high})` : ""));
+    tr.title = parts.join(", ") + (hint ? "\n" + hint : "") + (live ? " – updated live" : "");
+  } });
+  return tr;
+}
+
+// an IDN list (e.g. the MDT/AT configuration) as a small table of IDN and name
+function deIdnList({ idn, label, hint }) {
+  deUse(idn);
+  const tr = el("tr");
+  const th = el("th", "", label);
+  th.scope = "row";
+  const td = el("td");
+  td.colSpan = 2;
+  tr.append(th, td);
+  tr.title = (hint ? hint + "\n" : "") + idn;
+  DE.controls.push({ update() {
+    const p = DE.vals[full(idn)];
+    if (!p) { td.textContent = "…"; return; }
+    if (p.error) { td.textContent = "not readable"; return; }
+    const ids = String(p.value || "").match(/[SP]-\d-\d{4}(\.\d+\.\d+)?/g) || [];
+    if (!ids.length) { td.textContent = String(p.value || "").trim() || "(empty)"; return; }
+    const t = el("table", "de-list");
+    for (const i of ids) {
+      const r = el("tr");
+      const name = S.catalog.names[full(i)] || "";
+      r.append(el("td", "mono", i.replace(/\.0\.0$/, "")), el("td", "", name));
+      t.appendChild(r);
+    }
+    td.replaceChildren(t);
+  } });
+  return tr;
+}
+
+// a text that does not come from a parameter (e.g. what DRIVE Connect reports)
+function deText(label, text, hint) {
+  const out = el("output", "de-out", text);
+  return tRow(label, out, hint);
 }
 
 // resolution = factor x 10^exponent
 function deResolution(factorIdn, expIdn, unit) {
-  const row = el("div", "de-row");
-  const box = el("span", "de-box ro de-out");
-  const u = el("span", "de-unit");
-  row.append(el("span", "de-label", "Resolution"), box, u);
-  row.title = `Smallest step: ${factorIdn} × 10^${expIdn}`;
-  DE.controls.push({ update() {
-    const f = parseFloat((DE.vals[full(factorIdn)] || {}).value);
-    const e = parseInt((DE.vals[full(expIdn)] || {}).value, 10);
-    box.textContent = Number.isFinite(f) && Number.isFinite(e) ? String(+(f * Math.pow(10, e)).toPrecision(6)) : "–";
-    u.textContent = typeof unit === "function" ? unit() : unit || "";
-  } });
-  return row;
+  return deOut({ label: "Resolution", idns: [factorIdn, expIdn], unit,
+    hint: `Smallest step: ${factorIdn} × 10^${expIdn}`,
+    fn: () => {
+      const f = parseFloat(DE.vals[full(factorIdn)].value);
+      const e = parseInt(DE.vals[full(expIdn)].value, 10);
+      return Number.isFinite(f) && Number.isFinite(e) ? String(+(f * Math.pow(10, e)).toPrecision(6)) : "–";
+    } });
 }
 
 // --- scaling dialog --------------------------------------------------------------------------------------
@@ -257,9 +514,6 @@ const SC = {
   pos: "S-0-0076", vel: "S-0-0044", acc: "S-0-0160", trq: "S-0-0086", temp: "S-0-0208",
   pol: ["S-0-0055", "S-0-0043", "S-0-0085"],
 };
-const SCALING_IDNS = ["S-0-0076", "S-0-0077", "S-0-0078", "S-0-0079", "S-0-0103", "S-0-0278", "S-0-0044", "S-0-0045",
-  "S-0-0046", "S-0-0160", "S-0-0161", "S-0-0162", "S-0-0086", "S-0-0093", "S-0-0094", "S-0-0208", "S-0-0055",
-  "S-0-0043", "S-0-0085", "S-0-0121", "S-0-0122", "S-0-0123"];
 
 const typeOf = (idn) => { const w = deWord(idn); return w === null ? null : w & 7; };
 const isLinear = () => typeOf(SC.pos) === 1;
@@ -271,22 +525,11 @@ let scalingTab = "mechanics";
 function openScaling(tab) {
   if (!S.sel) return;
   scalingTab = tab || scalingTab;
-  resetPage();
-  deReset();
-  showPanel("page-view");
-  markPage("scaling");
-  pageHead("Axis mechanics / scaling – " + S.sel.label);
-  const body = $("page-body");
-  body.replaceChildren();
-  const tabs = el("div", "tabs");
-  for (const [id, label, hint] of [["mechanics", "Axis mechanics & scaling", "Scaling type, negation, data reference, travel range, gear"],
-    ["extended", "Scaling extended", "Position, velocity, acceleration, torque/force and temperature scaling in detail"]]) {
-    const b = el("button", "tab" + (scalingTab === id ? " on" : ""), label);
-    b.title = hint;
-    b.onclick = () => openScaling(id);
-    tabs.appendChild(b);
-  }
-  body.appendChild(tabs);
+  const body = dePage("scaling", "Axis mechanics / scaling",
+    "How the drive shows and takes positions, velocities, accelerations and torques, and the mechanics between motor and load.",
+    [["mechanics", "Axis mechanics & scaling", "Scaling type, negation, data reference, travel range, gear"],
+      ["extended", "Scaling extended", "Position, velocity, acceleration, torque/force and temperature scaling in detail"]],
+    scalingTab, openScaling);
   const note = el("p", "de-note");
   note.title = "Functions manual R911425358, 15.3.1";
   DE.controls.push({ update() {
@@ -295,117 +538,54 @@ function openScaling(tab) {
     note.textContent = `The basic scaling settings can only be changed in configuration mode (CM). The drive is in ${mode || "?"}: the settings are shown but locked.`;
   } });
   body.appendChild(note);
-  const dlg = el("div", "de-dialog");
-  dlg.appendChild(scalingTab === "mechanics" ? mechanicsTab() : extendedTab());
-  body.appendChild(dlg);
-  const all = el("button", "linkbtn", "Show these parameters as a list ›");
-  all.title = "The same parameters in the parameter table (all columns, min/max)";
-  all.onclick = () => openView(null, { kind: "folder", title: "Axis mechanics / scaling", idns: SCALING_IDNS.map(full) });
-  body.appendChild(all);
-  deListen(SCALING_IDNS);
-  deUpdate();
-  fillPage(SCALING_IDNS);
+  body.appendChild(scalingTab === "mechanics" ? mechanicsTab() : extendedTab());
+  deFinish(body, "Axis mechanics / scaling");
 }
 
 function mechanicsTab() {
-  const wrap = el("div");
-  const top = el("div", "de-cols");
-  const linUnit = deSelect({
-    idns: [SC.pos, SC.vel, SC.acc], mask: 16, label: "Unit",
-    options: () => (isLinear() ? [{ label: "mm", bits: 0 }, { label: "inch", bits: 16 }] : [{ label: isRotary() ? "deg" : "–", bits: deWord(SC.pos) & 16 }]),
-    hint: "Unit for linear scaling (bit 4 of S-0-0076, S-0-0044, S-0-0160)",
-  });
-  top.append(
+  const posUnit = () => (isLinear() ? (bitOf(SC.pos, 16) ? "inch" : "mm") : isRotary() ? "deg" : "");
+  return deGrid(
     gb("Scaling type",
-      deRadios({ idns: [SC.pos, SC.vel, SC.acc], mask: 7, notUniform: "Scaling not uniform",
+      tRow("Type", deRadios({ idns: [SC.pos, SC.vel, SC.acc], mask: 7, notUniform: "Scaling not uniform",
         options: [{ label: "Rotary", bits: 2 }, { label: "Linear", bits: 1 }],
-        hint: "Bits 2-0 of S-0-0076 (position), S-0-0044 (velocity), S-0-0160 (acceleration)" }),
-      linUnit),
+        hint: "Bits 2-0 of S-0-0076 (position), S-0-0044 (velocity), S-0-0160 (acceleration)" })),
+      deSelect({ idns: [SC.pos, SC.vel, SC.acc], mask: 16, label: "Unit",
+        options: () => (isLinear() ? [{ label: "mm", bits: 0 }, { label: "inch", bits: 16 }] : [{ label: isRotary() ? "deg" : "–", bits: (deWord(SC.pos) || 0) & 16 }]),
+        hint: "Unit for linear scaling (bit 4 of S-0-0076, S-0-0044, S-0-0160)" })),
     gb("Negation",
-      deRadios({ idns: SC.pol, mask: 1, notUniform: "Negation not uniform",
+      tRow("Negate", deRadios({ idns: SC.pol, mask: 1, notUniform: "Negation not uniform",
         options: [{ label: "Yes", bits: 1 }, { label: "No", bits: 0 }],
-        hint: "Bit 0 of S-0-0055 (position), S-0-0043 (velocity), S-0-0085 (torque/force); the other polarity bits copy bit 0" })),
+        hint: "Bit 0 of S-0-0055 (position), S-0-0043 (velocity), S-0-0085 (torque/force); the other polarity bits copy bit 0" }))),
     gb("Data reference",
-      deRadios({ idns: [SC.pos, SC.vel, SC.acc, SC.trq], mask: 64, notUniform: "Data reference not uniform",
+      tRow("Values refer to", deRadios({ idns: [SC.pos, SC.vel, SC.acc, SC.trq], mask: 64, notUniform: "Data reference not uniform",
         options: [{ label: "Load", bits: 64 }, { label: "Motor shaft", bits: 0 }],
-        hint: "Bit 6 of S-0-0076, S-0-0044, S-0-0160, S-0-0086" })),
-  );
-  const mid = el("div", "de-cols");
-  mid.append(
+        hint: "Bit 6 of S-0-0076, S-0-0044, S-0-0160, S-0-0086" }))),
     gb("Position data format",
-      deRadios({ idns: [SC.pos], mask: 128, options: [{ label: "Absolute", bits: 0 }, { label: "Modulo", bits: 128 }],
-        hint: "Bit 7 of S-0-0076" }),
+      tRow("Format", deRadios({ idns: [SC.pos], mask: 128, options: [{ label: "Absolute", bits: 0 }, { label: "Modulo", bits: 128 }],
+        hint: "Bit 7 of S-0-0076" })),
       deValue({ idn: "S-0-0278", label: "Max. travel range", prefix: "±", enabled: () => !bitOf(SC.pos, 128),
         hint: "used with absolute format" }),
       deValue({ idn: "S-0-0103", label: "Modulo value", enabled: () => bitOf(SC.pos, 128), hint: "used with modulo format" })),
     gb("Velocity data",
       deSelect({ idns: [SC.vel], mask: 32, label: "Time unit",
         options: () => [{ label: "min", bits: 0 }, { label: "s", bits: 32 }], hint: "Bit 5 of S-0-0044" })),
+    gb("Mechanics", { note: "Motor → load gear → load. The motor encoder sits on the motor shaft (1:1)." },
+      deValue({ idn: "S-0-0121", label: "Gear input (motor revolutions)", hint: "Load gear" }),
+      deValue({ idn: "S-0-0122", label: "Gear output (load revolutions)", hint: "Load gear" }),
+      deOut({ label: "Gear ratio", idns: ["S-0-0121", "S-0-0122"], hint: "S-0-0121 : S-0-0122",
+        fn: () => {
+          const i = parseFloat(DE.vals[full("S-0-0121")].value);
+          const o = parseFloat(DE.vals[full("S-0-0122")].value);
+          return Number.isFinite(i) && Number.isFinite(o) && o ? `${i} : ${o}  (i = ${+(i / o).toPrecision(6)})` : "–";
+        } }),
+      deValue({ idn: "S-0-0123", label: "Feed constant", enabled: () => isLinear(), hint: "used with linear scaling (feed per load revolution)" }),
+      deOut({ label: "Load type", idns: [SC.pos], fn: () => (isLinear() ? "Linear (feed spindle, belt, rack)" : isRotary() ? "Rotary" : "Incremental"),
+        hint: "From the scaling type (bits 2-0 of S-0-0076)" }),
+      deOut({ label: "Position unit", idns: [SC.pos], fn: posUnit, hint: "From S-0-0076" })),
   );
-  wrap.append(top, mid, mechanicsDiagram());
-  return wrap;
-}
-
-function mechanicsDiagram() {
-  const box = el("div", "de-mech");
-  const ns = "http://www.w3.org/2000/svg";
-  const svgEl = document.createElementNS(ns, "svg");
-  svgEl.setAttribute("viewBox", "0 0 760 200");
-  svgEl.setAttribute("class", "mech-svg");
-  const add = (tag, attrs, text) => {
-    const e = document.createElementNS(ns, tag);
-    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-    if (text) e.textContent = text;
-    svgEl.appendChild(e);
-    return e;
-  };
-  // motor, encoder 1 (= motor encoder), shaft, gear, load (own simple shapes, not Rexroth artwork)
-  add("rect", { x: 20, y: 110, width: 110, height: 70, rx: 4, class: "m-motor" });
-  add("text", { x: 75, y: 196, "text-anchor": "middle", class: "m-cap" }, "Motor");
-  add("rect", { x: 55, y: 30, width: 40, height: 34, rx: 3, class: "m-enc" });
-  add("text", { x: 20, y: 22, class: "m-cap" }, "Encoder 1 = motor encoder");
-  add("line", { x1: 75, y1: 64, x2: 75, y2: 110, class: "m-link" });
-  add("line", { x1: 130, y1: 145, x2: 330, y2: 145, class: "m-shaft" });
-  add("rect", { x: 330, y: 105, width: 90, height: 80, rx: 6, class: "m-gear" });
-  add("circle", { cx: 360, cy: 145, r: 18, class: "m-wheel" });
-  add("circle", { cx: 398, cy: 132, r: 12, class: "m-wheel" });
-  add("text", { x: 375, y: 98, "text-anchor": "middle", class: "m-cap" }, "Load gear");
-  add("line", { x1: 420, y1: 145, x2: 600, y2: 145, class: "m-shaft" });
-  const rotary = add("g", {});
-  const disc = document.createElementNS(ns, "ellipse");
-  for (const [k, v] of Object.entries({ cx: 650, cy: 145, rx: 20, ry: 40, class: "m-load" })) disc.setAttribute(k, v);
-  rotary.appendChild(disc);
-  const linear = add("g", {});
-  for (const [tag, attrs] of [["rect", { x: 600, y: 138, width: 150, height: 14, class: "m-screw" }],
-    ["rect", { x: 650, y: 112, width: 50, height: 24, class: "m-load" }]]) {
-    const e = document.createElementNS(ns, tag);
-    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-    linear.appendChild(e);
-  }
-  const loadCap = add("text", { x: 670, y: 196, "text-anchor": "middle", class: "m-cap" }, "Rotary load");
-  box.appendChild(svgEl);
-  // value boxes over the drawing
-  const enc = el("div", "m-field m-encgear");
-  enc.textContent = "1 Rev : 1 Rev";
-  enc.title = "The motor encoder sits on the motor shaft (fixed 1:1); a gear exists only for encoder 2";
-  const gear = el("div", "m-field m-gearvals");
-  gear.append(deValue({ idn: "S-0-0121", label: "In" }), deValue({ idn: "S-0-0122", label: "Out" }));
-  gear.title = "Load gear: S-0-0121 motor shaft revolutions : S-0-0122 driving shaft revolutions";
-  const feed = el("div", "m-field m-feed");
-  feed.appendChild(deValue({ idn: "S-0-0123", label: "Feed constant", enabled: () => isLinear(), hint: "used with linear scaling" }));
-  box.append(enc, gear, feed);
-  DE.controls.push({ update() {
-    const lin = isLinear();
-    rotary.style.display = lin ? "none" : "";
-    linear.style.display = lin ? "" : "none";
-    loadCap.textContent = lin ? "Linear load (feed spindle)" : "Rotary load";
-    feed.hidden = !lin;
-  } });
-  return box;
 }
 
 function extendedTab() {
-  const wrap = el("div", "de-ext");
   const notPercent = () => typeOf(SC.trq) !== 0;
   const posUnit = () => (isLinear() ? (bitOf(SC.pos, 16) ? "inch" : "mm") : isRotary() ? "deg" : "");
   const velUnits = () => {
@@ -419,64 +599,47 @@ function extendedTab() {
     const t = typeOf(SC.trq);
     if (t === 2) return [{ label: "Nm", bits: 0 }, { label: "inlbf", bits: 16 }];
     if (t === 1) return [{ label: "N", bits: 0 }, { label: "lbf", bits: 16 }];
-    return [{ label: "%", bits: deWord(SC.trq) & 16 }];
+    return [{ label: "%", bits: (deWord(SC.trq) || 0) & 16 }];
   };
-  const ref = (idn) => deRadios({ idns: [idn], mask: 64, options: [{ label: "Load reference", bits: 64 }, { label: "Motor shaft", bits: 0 }],
-    hint: `Bit 6 of ${idn}` });
-  const pref = (idn, when) => deRadios({ idns: [idn], mask: 8, when, options: [{ label: "Preferred scaling", bits: 0 }, { label: "User-defined", bits: 8 }],
-    hint: `Bit 3 of ${idn}: with preferred scaling the drive sets factor and exponent itself` });
+  const ref = (idn) => tRow("Data reference", deRadios({ idns: [idn], mask: 64,
+    options: [{ label: "Load reference", bits: 64 }, { label: "Motor shaft", bits: 0 }], hint: `Bit 6 of ${idn}` }));
+  const pref = (idn, when) => tRow("Scaling", deRadios({ idns: [idn], mask: 8, when,
+    options: [{ label: "Preferred scaling", bits: 0 }, { label: "User-defined", bits: 8 }],
+    hint: `Bit 3 of ${idn}: with preferred scaling the drive sets factor and exponent itself` }));
   const userDef = (idn) => () => bitOf(idn, 8);
-  const neg = (idn) => deCheck({ idns: [idn], bit: 1, label: "Negation", hint: `Bit 0 of ${idn}` });
-
-  const row = (...cols) => {
-    const r = el("div", "de-ext-row");
-    for (const c of cols) {
-      const d = el("div", "de-ext-col");
-      for (const x of [].concat(c)) if (x) d.appendChild(x);
-      r.appendChild(d);
-    }
-    return r;
-  };
-  wrap.append(
-    gb("Position scaling", row(
-      [deRadios({ idns: [SC.pos], mask: 7, options: [{ label: "Rotary", bits: 2 }, { label: "Linear", bits: 1 }, { label: "Incremental", bits: 0 }], hint: "Bits 2-0 of S-0-0076" }),
-        deRadios({ idns: [SC.pos], mask: 128, options: [{ label: "Absolute", bits: 0 }, { label: "Modulo", bits: 128 }], hint: "Bit 7 of S-0-0076" }),
-        deValue({ idn: "S-0-0103", label: "Modulo value", enabled: () => bitOf(SC.pos, 128), hint: "used with modulo format" })],
-      [ref(SC.pos), neg("S-0-0055")],
-      [pref(SC.pos),
-        deValue({ idn: "S-0-0079", label: "Rotational pos. resolution", enabled: () => isRotary() && userDef(SC.pos)(), hint: "set by the drive with preferred scaling" }),
-        deValue({ idn: "S-0-0077", label: "Factor", enabled: userDef(SC.pos), hint: "set by the drive with preferred scaling" }),
-        deValue({ idn: "S-0-0078", label: "Exponent", enabled: userDef(SC.pos), hint: "set by the drive with preferred scaling" }),
-        deResolution("S-0-0077", "S-0-0078", posUnit),
-        deSelect({ idns: [SC.pos], mask: 16, options: () => (isLinear() ? [{ label: "mm", bits: 0 }, { label: "inch", bits: 16 }] : [{ label: posUnit() || "–", bits: deWord(SC.pos) & 16 }]), hint: "Bit 4 of S-0-0076 (linear: m or inch)" })],
-    )),
-    gb("Velocity scaling", row(
-      [deRadios({ idns: [SC.vel], mask: 7, options: [{ label: "Rotary", bits: 2 }, { label: "Linear", bits: 1 }], hint: "Bits 2-0 of S-0-0044" })],
-      [ref(SC.vel), neg("S-0-0043")],
-      [pref(SC.vel),
-        deValue({ idn: "S-0-0045", label: "Factor", enabled: userDef(SC.vel), hint: "set by the drive with preferred scaling" }),
-        deValue({ idn: "S-0-0046", label: "Exponent", enabled: userDef(SC.vel), hint: "set by the drive with preferred scaling" }),
-        deResolution("S-0-0045", "S-0-0046", () => (velUnits().find((u) => u.bits === ((deWord(SC.vel) || 0) & 48)) || {}).label || ""),
-        deSelect({ idns: [SC.vel], mask: 48, options: velUnits, hint: "Bits 4 (rev/deg, mm/inch) and 5 (min/s) of S-0-0044" })],
-    )),
-    gb("Acceleration scaling", row(
-      [deRadios({ idns: [SC.acc], mask: 7, options: [{ label: "Rotary", bits: 2 }, { label: "Linear", bits: 1 }, { label: "Ramp time", bits: 3 }], hint: "Bits 2-0 of S-0-0160" })],
-      [ref(SC.acc)],
-      [pref(SC.acc),
-        deValue({ idn: "S-0-0161", label: "Factor", enabled: userDef(SC.acc), hint: "set by the drive with preferred scaling" }),
-        deValue({ idn: "S-0-0162", label: "Exponent", enabled: userDef(SC.acc), hint: "set by the drive with preferred scaling" }),
-        deResolution("S-0-0161", "S-0-0162", accUnit)],
-    )),
-    gb("Torque/force data scaling", row(
-      [deRadios({ idns: [SC.trq], mask: 7, options: [{ label: "In percent", bits: 0 }, { label: "Torque", bits: 2 }, { label: "Force", bits: 1 }], hint: "Bits 2-0 of S-0-0086" })],
-      [ref(SC.trq), neg("S-0-0085")],
-      [pref(SC.trq, notPercent),
-        deValue({ idn: "S-0-0093", label: "Factor", enabled: () => notPercent() && userDef(SC.trq)(), hint: "not used with percentage scaling" }),
-        deValue({ idn: "S-0-0094", label: "Exponent", enabled: () => notPercent() && userDef(SC.trq)(), hint: "not used with percentage scaling" }),
-        deResolution("S-0-0093", "S-0-0094", () => (trqUnits().find((u) => u.bits === ((deWord(SC.trq) || 0) & 16)) || {}).label || ""),
-        deSelect({ idns: [SC.trq], mask: 16, options: trqUnits, hint: "Bit 4 of S-0-0086 (N|Nm or lbf|inlbf)" })],
-    )),
-    gb("Temperature scaling", deRadios({ idns: [SC.temp], mask: 1, options: [{ label: "°C", bits: 0 }, { label: "°F", bits: 1 }], hint: "Bit 0 of S-0-0208" })),
+  const neg = (idn) => tRow("Negation", deCheck({ idns: [idn], bit: 1, label: "Negate", hint: `Bit 0 of ${idn}` }));
+  const fe = (f, e, idn, when) => [
+    deValue({ idn: f, label: "Factor", enabled: when || userDef(idn), hint: "set by the drive with preferred scaling" }),
+    deValue({ idn: e, label: "Exponent", enabled: when || userDef(idn), hint: "set by the drive with preferred scaling" }),
+  ];
+  return deGrid(
+    gb("Position scaling",
+      tRow("Type", deRadios({ idns: [SC.pos], mask: 7, options: [{ label: "Rotary", bits: 2 }, { label: "Linear", bits: 1 }, { label: "Incremental", bits: 0 }], hint: "Bits 2-0 of S-0-0076" })),
+      tRow("Format", deRadios({ idns: [SC.pos], mask: 128, options: [{ label: "Absolute", bits: 0 }, { label: "Modulo", bits: 128 }], hint: "Bit 7 of S-0-0076" })),
+      deValue({ idn: "S-0-0103", label: "Modulo value", enabled: () => bitOf(SC.pos, 128), hint: "used with modulo format" }),
+      ref(SC.pos), neg("S-0-0055"), pref(SC.pos),
+      deValue({ idn: "S-0-0079", label: "Rotational pos. resolution", enabled: () => isRotary() && userDef(SC.pos)(), hint: "set by the drive with preferred scaling" }),
+      ...fe("S-0-0077", "S-0-0078", SC.pos),
+      deResolution("S-0-0077", "S-0-0078", posUnit),
+      deSelect({ idns: [SC.pos], mask: 16, options: () => (isLinear() ? [{ label: "mm", bits: 0 }, { label: "inch", bits: 16 }] : [{ label: posUnit() || "–", bits: (deWord(SC.pos) || 0) & 16 }]), hint: "Bit 4 of S-0-0076 (linear: m or inch)" })),
+    gb("Velocity scaling",
+      tRow("Type", deRadios({ idns: [SC.vel], mask: 7, options: [{ label: "Rotary", bits: 2 }, { label: "Linear", bits: 1 }], hint: "Bits 2-0 of S-0-0044" })),
+      ref(SC.vel), neg("S-0-0043"), pref(SC.vel),
+      ...fe("S-0-0045", "S-0-0046", SC.vel),
+      deResolution("S-0-0045", "S-0-0046", () => (velUnits().find((u) => u.bits === ((deWord(SC.vel) || 0) & 48)) || {}).label || ""),
+      deSelect({ idns: [SC.vel], mask: 48, options: velUnits, hint: "Bits 4 (rev/deg, mm/inch) and 5 (min/s) of S-0-0044" })),
+    gb("Acceleration scaling",
+      tRow("Type", deRadios({ idns: [SC.acc], mask: 7, options: [{ label: "Rotary", bits: 2 }, { label: "Linear", bits: 1 }, { label: "Ramp time", bits: 3 }], hint: "Bits 2-0 of S-0-0160" })),
+      ref(SC.acc), pref(SC.acc),
+      ...fe("S-0-0161", "S-0-0162", SC.acc),
+      deResolution("S-0-0161", "S-0-0162", accUnit)),
+    gb("Torque/force data scaling",
+      tRow("Type", deRadios({ idns: [SC.trq], mask: 7, options: [{ label: "In percent", bits: 0 }, { label: "Torque", bits: 2 }, { label: "Force", bits: 1 }], hint: "Bits 2-0 of S-0-0086" })),
+      ref(SC.trq), neg("S-0-0085"), pref(SC.trq, notPercent),
+      ...fe("S-0-0093", "S-0-0094", SC.trq, () => notPercent() && userDef(SC.trq)()),
+      deResolution("S-0-0093", "S-0-0094", () => (trqUnits().find((u) => u.bits === ((deWord(SC.trq) || 0) & 16)) || {}).label || ""),
+      deSelect({ idns: [SC.trq], mask: 16, options: trqUnits, hint: "Bit 4 of S-0-0086 (N|Nm or lbf|inlbf)" })),
+    gb("Temperature scaling",
+      tRow("Unit", deRadios({ idns: [SC.temp], mask: 1, options: [{ label: "°C", bits: 0 }, { label: "°F", bits: 1 }], hint: "Bit 0 of S-0-0208" }))),
   );
-  return wrap;
 }

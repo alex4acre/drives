@@ -50,6 +50,50 @@ def binary(word: int) -> str:
     return "0b" + ".".join(b[i:i + 4] for i in range(0, 16, 4))
 
 
+# Made-up values for parameters the pages show but that were never read from the XCS2 (0.4.0). Real values replace
+# them where DEVICE_PARAMS has the IDN. Format: idn -> (data, attribute, unit, name or None)
+GUESSED = {
+    "S-0-0014.0.0": (binary(0b100), ATTR_BIN_RO, "--", None),                       # EtherCAT Op, no errors
+    "S-0-0134.0.0": (binary(0b1110 << 12), ATTR_BIN_RO, "--", None),
+    "S-0-0135.0.0": (binary(0), ATTR_BIN_RO, "--", None),                           # set from the state in refresh()
+    "S-0-0478.0.0": (binary(0), ATTR_BIN_RO, "--", None),
+    "S-0-0532.0.0": (binary(0), 0x40010000, "--", None),
+    "P-0-0222.0.0": (binary(0), ATTR_BIN_RO, "--", None),
+    "P-0-0445.0.0": (binary(0), ATTR_BIN_RO, "--", None),
+    "S-0-0403.0.0": (binary(0b011), ATTR_BIN_RO, "--", None),
+    "S-0-0001.0.0": ("1000", ATTR_RO, "us", None),
+    "S-0-0002.0.0": ("1000", ATTR_RO, "us", None),
+    "S-0-0005.0.0": ("125", ATTR_RO, "us", None),
+    "S-0-1007.0.0": ("500", ATTR_RO, "us", None),
+    "P-0-4075.0.0": ("4", ATTR_PM_ONLY, "ms", None),
+    "S-0-0029.0.0": ("0", ATTR_RO, "--", None),
+    "S-0-1040.0.0": ("1008", ATTR_RO, "--", None),
+    "S-0-1042.0.0": ("1", ATTR_RO, "--", None),
+    "P-0-4089.0.1": ("0x0003", 0x70210000, "--", None),
+    "P-0-4089.0.2": ("Axis_1", ATTR_TEXT_RO, "--", None),
+    "S-0-0024.0.0": ("S-0-0134.0.0 S-0-0047.0.0", 0x70540000, "--", None),
+    "S-0-0016.0.0": ("S-0-0135.0.0 S-0-0051.0.0 S-0-0040.0.0", 0x70540000, "--", None),
+    "S-0-0185.0.0": ("48", ATTR_RO, "Bytes", None),
+    "S-0-0186.0.0": ("48", ATTR_RO, "Bytes", None),
+    "S-0-0038.0.0": ("3000.0000", 0x04220000, "Rev/min", None),
+    "S-0-0039.0.0": ("-3000.0000", 0x04220000, "Rev/min", None),
+    "P-0-0421.0.3": ("3000.0000", 0x04220000, "Rev/min", None),
+    "P-0-0421.0.4": ("-3000.0000", 0x04220000, "Rev/min", None),
+    "P-0-0113.0.0": ("9000.0000", 0x44220000, "Rev/min", None),
+    "S-0-0349.0.0": ("0.000", 0x03220000, "rad/s^3", None),
+    "P-0-0564.0.0": ("250.000", 0x43220000, "rad/s^2", None),
+    "S-0-0112.0.0": ("2.300", 0x73220000, "A", None),
+    "S-0-0201.0.0": ("140.0", 0x41220000, "°C", None),
+    "S-0-0204.0.0": ("155.0", 0x41220000, "°C", None),
+    "P-0-0446.0.0": ("12.0", ATTR_SIGNED4_1_RO, "%", "Motor thermal model: Actual load"),
+    "P-0-0468.0.0": ("95.0", 0x41220000, "%", None),
+    "P-0-0141.0.0": ("8.0", ATTR_SIGNED4_1_RO, "%", None),
+    "P-0-0441.0.0": ("80.0", 0x41220000, "%", None),
+    "P-0-4046.0.0": ("1.800", 0x73220000, "A", None),
+    "P-0-0440.0.0": ("0.120", 0x73220000, "A", None),
+}
+
+
 class FakeAxis:
 
     def __init__(self, props, state, mode, diag, error=None, phase=0.0):
@@ -78,6 +122,11 @@ class FakeAxis:
         self.set("S-0-0383.0.0", "38.5", ATTR_SIGNED4_1_RO, unit="°C")
         self.set("S-0-0384.0.0", "41.0", ATTR_SIGNED4_1_RO, unit="°C")
         self.set("S-0-0091.0.0", "3000.0000", 0x04220000, unit="rpm", lo="0", hi="6000")
+        # GUESSED values (never read from a device) for the Limits and Master communication pages
+        for idn, (data, attr, unit, name) in GUESSED.items():
+            self.set(idn, data, attr, unit=unit)
+            if name:
+                self.params[idn]["name"] = name
         # the values the XCS2 on the X3 really has (scaling, limits, type plate, motor, ...)
         for idn, p in DEVICE_PARAMS.items():
             self.params[idn] = dict(p, dataState=0)
@@ -91,6 +140,7 @@ class FakeAxis:
         """Status parameters and moving actual values from the simulated state."""
         word = STATE_WORD[self.state] | (1 << 13 if self.error else 0)
         self.params[d.AXIS_STATUS]["data"] = binary(word)
+        self.params["S-0-0135.0.0"]["data"] = binary(word & 0xE000)
         self.params[d.STM_STATUS]["data"] = str(MODE_VALUE[self.mode])
         self.params[d.DIAG_TEXT]["data"] = (self.error or self.diag) + " "      # the drive pads it
         if self.state == "AF":
