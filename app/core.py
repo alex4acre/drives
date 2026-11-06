@@ -3,14 +3,17 @@
 """The app's logic: drives and axes from the DRIVE Connect app (Data Layer devices/drives/...), their parameters,
 commands, the per-axis cache that the search uses, and the "read all parameters" job.
 
-DRIVE Connect (R911417369 Edition 04, chapter 4.4-4.6):
-  devices/drives                                          browse -> ["XCS2-7260109033456", ...]
-  devices/drives/<drive>                                  read   -> {deviceType, serialNumber, interface, commProtocol,
-                                                                     subDeviceCount, subDevices ["subdevice-0:<name>"],
-                                                                     commAddress [ip], status [{key, value}]}
-  devices/drives/<drive>/subdevices/<sub>/sercos-idns     browse -> ["S-0-0001.0.0", ...]
+DRIVE Connect 4.6.3 as read on the X3 (2026-11-06; the R911417369 manual shows an older shape, also accepted):
+  devices/drives                                          browse -> ["XCS-1321002176945", ...]
+  devices/drives/<drive>                                  read   -> {driver "SIP", interface "eoe0", lastSeen, ...}
+  devices/drives/<drive>/subdevices                       browse -> ["subdevice-0", ...]
+  devices/drives/<drive>/subdevices/<sub>                 read   -> {driver, driverProperties [{key, value}]: subdevice,
+                                                                     serial, mac, ip, ifc, hw "XCS2-W0007", fw "AXS-V-0610",
+                                                                     family, ec-addr}
+  .../subdevices/<sub>/sercos-idns                        browse -> ["P-0-0001.0.0", ...]
   .../sercos-idns/<idn>                                   read   -> {dataState, name, unit, attribute, data, maxListLength, min, max}
-  .../sercos-idns/<idn>/data                              write  (string)
+                                                                    (unit/min/max "--" for none, binary "0b1010.0000.0000.0001")
+  .../sercos-idns/<idn>/data                              read/write array of string: ["8000"]
 
 User actions run with the user's token (bus.session); the background job uses its own client without a token.
 """
@@ -126,19 +129,41 @@ class Core:
                     continue
                 info = info if isinstance(info, dict) else {}
                 status = {s.get("key"): s.get("value") for s in info.get("status") or [] if isinstance(s, dict)}
-                item.update({k: info.get(k) for k in ("deviceType", "serialNumber", "interface", "commProtocol")})
-                item["address"] = ", ".join(info.get("commAddress") or [])
-                subs = []
-                for entry in info.get("subDevices") or []:
+                item.update({"deviceType": info.get("deviceType") or name.rsplit("-", 1)[0],
+                             "serialNumber": info.get("serialNumber") or name.rsplit("-", 1)[-1],
+                             "interface": info.get("interface", ""),
+                             "commProtocol": info.get("commProtocol") or info.get("driver", ""),
+                             "address": ", ".join(info.get("commAddress") or [])})
+                labels = {}
+                for entry in info.get("subDevices") or []:          # older DRIVE Connect: "subdevice-0:<name>"
                     sid, _, label = str(entry).partition(":")
-                    subs.append((sid.strip(), label.strip()))
-                if not subs:
+                    labels[sid.strip()] = label.strip()
+                try:
+                    subs = sorted(self.bus.browse(f"{DRIVES}/{name}/subdevices"))
+                except BusError:
+                    subs = sorted(labels)
+                addresses = []
+                for sid in subs:
+                    ax = {"id": sid, "name": labels.get(sid) or "Axis " + str(int(sid.rsplit("-", 1)[-1]) + 1
+                                                                       if sid.rsplit("-", 1)[-1].isdigit() else sid),
+                          "online": status.get(sid, "")}
                     try:
-                        subs = [(s, "") for s in self.bus.browse(f"{DRIVES}/{name}/subdevices")]
+                        sub = self.bus.read(f"{DRIVES}/{name}/subdevices/{sid}")
+                        props = {p.get("key"): p.get("value") for p in (sub or {}).get("driverProperties") or []
+                                 if isinstance(p, dict)}
                     except BusError:
-                        subs = []
-                for sid, label in subs:
-                    item["axes"].append({"id": sid, "name": label or sid, "online": status.get(sid, "")})
+                        props = {}
+                    ax.update({"hardware": props.get("hw", ""), "firmware": props.get("fw", ""),
+                               "ip": props.get("ip", ""), "ethercat": props.get("ec-addr", "")})
+                    if props.get("hw") and not info.get("deviceType"):
+                        item["deviceType"] = props["hw"].split("-")[0]       # "XCS2-W0007" -> "XCS2"
+                    if props.get("ifc") and not item["interface"]:
+                        item["interface"] = props["ifc"]
+                    if props.get("ip"):
+                        addresses.append(props["ip"])
+                    item["axes"].append(ax)
+                if addresses and not item["address"]:
+                    item["address"] = ", ".join(dict.fromkeys(addresses))
                 out.append(item)
         return out
 
@@ -146,11 +171,16 @@ class Core:
 
     def _param(self, idn: str, raw) -> dict:
         raw = raw if isinstance(raw, dict) else {"data": raw}
-        name = raw.get("name") or d.catalog()["names"].get(idn, "")
+        name = d.clean(raw.get("name")) or d.catalog()["names"].get(idn, "")
         attr = d.decode_attribute(raw.get("attribute"))
-        return {"idn": idn, "name": name, "value": raw.get("data", ""), "unit": raw.get("unit", ""),
-                "min": raw.get("min", ""), "max": raw.get("max", ""), "attribute": attr,
-                "dataState": raw.get("dataState", 0), "list": bool(raw.get("maxListLength"))}
+        value = raw.get("data", "")
+        if isinstance(value, list):
+            value = " ".join(str(v) for v in value)
+        return {"idn": idn, "name": name, "value": value.rstrip() if isinstance(value, str) else value,
+                "unit": d.clean(raw.get("unit")), "min": d.clean(raw.get("min")), "max": d.clean(raw.get("max")),
+                "attribute": attr, "dataState": raw.get("dataState", 0),
+                # a list parameter (IDN lists, ...); texts are lists of characters but edited as one text
+                "list": bool(attr.get("list")) and attr.get("format") != "text"}
 
     def _read_one(self, bus, drive, sub, idn) -> dict:
         try:
@@ -184,7 +214,7 @@ class Core:
             raise ValueError("the value must be text or a number")
         text = value if isinstance(value, str) else (str(int(value)) if isinstance(value, bool) else str(value))
         with self.bus.session(token):
-            self.bus.write(self.param_path(drive, sub, idn) + "/data", text)
+            self.bus.write(self.param_path(drive, sub, idn) + "/data", [text])     # DRIVE Connect: array of string
             return self._read_one(self.bus, drive, sub, idn)
 
     # --- status --------------------------------------------------------------------------------------------
@@ -216,7 +246,10 @@ class Core:
         path = self.param_path(drive, sub, idn)
         result = "busy"
         with self.bus.session(token):
-            self.bus.write(path + "/data", d.CMD_START)
+            raw = self.bus.read(path)
+            shown = raw.get("data") if isinstance(raw, dict) else raw
+            start, clear = d.format_like(shown, d.CMD_START), d.format_like(shown, d.CMD_CLEAR)
+            self.bus.write(path + "/data", [start])
             end = time.monotonic() + timeout_s
             try:
                 while True:
@@ -227,7 +260,7 @@ class Core:
                     time.sleep(0.1)
                 diag = self.bus.read(self.param_path(drive, sub, d.DIAG_TEXT))
             finally:
-                self.bus.write(path + "/data", d.CMD_CLEAR)
+                self.bus.write(path + "/data", [clear])
         if result == "busy":
             result = "timeout"
         text = diag.get("data") if isinstance(diag, dict) else diag

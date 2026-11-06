@@ -73,8 +73,8 @@ def decode_attribute(attribute) -> dict:
 
 
 def parse_int(value):
-    """An integer from a parameter's display text: '4000', '-12', '0x8001', '0b1000_0000', '1000 0000 0000 0000'.
-    None if it isn't one. (How DRIVE Connect formats binary/hex values isn't confirmed on a device yet.)"""
+    """An integer from a parameter's display text: '4000', '-12', '0x8001', '0b1000_0000', '1000 0000 0000 0000',
+    and DRIVE Connect 4.6.3's binary form '0b1010.0000.0000.0001' (read on the X3, 2026-11-06). None if it isn't one."""
     if isinstance(value, bool):
         return int(value)
     if isinstance(value, int):
@@ -87,9 +87,9 @@ def parse_int(value):
     try:
         low = t.lower()
         if low.startswith("0x"):
-            return int(low[2:].replace(" ", ""), 16)
+            return int(low[2:].replace(" ", "").replace(".", ""), 16)
         if low.startswith("0b"):
-            return int(low[2:].replace(" ", ""), 2)
+            return int(low[2:].replace(" ", "").replace(".", ""), 2)
         packed = t.replace(" ", "")
         if len(packed) >= 8 and set(packed) <= {"0", "1"}:
             return int(packed, 2)
@@ -148,8 +148,37 @@ def diagnosis(text) -> dict:
 # Command input (manual 8.3.3): 00 not enabled, 01 interrupted, 11 enabled. Acknowledgment: the data status.
 # Sercos data status bits for commands: 0 set, 1 enabled, 2 not yet executed (busy), 3 error.
 
-CMD_START = "3"
-CMD_CLEAR = "0"
+CMD_START = 3
+CMD_CLEAR = 0
+
+
+def format_like(current, number: int) -> str:
+    """number written the way the parameter shows its value: DRIVE Connect shows binary parameters as
+    '0b0000.0000.0000.0000' (S-0-0099 on the X3), so a command input 3 becomes '0b0000.0000.0000.0011'."""
+    cur = (current or "").strip() if isinstance(current, str) else ""
+    if cur.lower().startswith("0b"):
+        digits = cur[2:].replace(".", "").replace(" ", "")
+        bits = format(number, "0{}b".format(max(len(digits), 1)))
+        if "." in cur:
+            groups = [len(g) for g in cur[2:].split(".")]
+            out, i = [], 0
+            if sum(groups) == len(bits):
+                for g in groups:
+                    out.append(bits[i:i + g])
+                    i += g
+                return "0b" + ".".join(out)
+        return "0b" + bits
+    if cur.lower().startswith("0x"):
+        return "0x" + format(number, "0{}X".format(max(len(cur) - 2, 1)))
+    return str(number)
+
+
+def clean(text) -> str:
+    """DRIVE Connect pads texts with a space and writes '--' for 'none' (unit, min, max)."""
+    if not isinstance(text, str):
+        return "" if text is None else str(text)
+    t = text.strip()
+    return "" if t == "--" else t
 
 
 def command_status(data_state) -> str:

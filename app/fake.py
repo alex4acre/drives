@@ -3,12 +3,13 @@
 """The simulated ctrlX of drive-engineering (DRIVE_ENGINEERING_FAKE=1 and the unit tests): the DRIVE Connect app's
 devices/drives tree with two drives.
 
-Shapes follow the examples in the DRIVE Connect manual (R911417369 Edition 04, 4.5.3 and 4.6.3). NOT yet compared
-with a device: how binary values are written as text, dataState of commands, the S-0-0424 bits, and the error a
-refused write gives. Update this file from a read-only dump of the X3 at .22 once DRIVE Connect runs there.
+Shapes as DRIVE Connect 4.6.3 answered on the X3 at .22 (2026-11-06, XCS2-W0007 with AXS-V-0610): drive info
+{driver, interface, lastSeen}, axis info with driverProperties, parameters with "--" for no unit/min/max, binary
+values as "0b1010.0000.0000.0001", the data node an array of string. Still NOT seen on a device: the dataState of a
+running command, the S-0-0424 bits for CM/PM, the error a refused write gives.
 
-  XCS2-7260109033456   single axis, enabled (AF) in OM, actual values moving
-  XMD2-7260207098639   double axis: axis 1 in PM, axis 2 with error F2028 (Clear error clears it)
+  XCS-7260109033456    single axis, enabled (AF) in OM, actual values moving
+  XMD-7260207098639    double axis: axis 1 in PM, axis 2 with error F2028 (Clear error clears it)
 """
 
 import math
@@ -40,13 +41,14 @@ STATE_WORD = {"--": 0, "bb": 0b01 << 14, "Ab": 0b10 << 14, "AF": 0b11 << 14}
 
 
 def binary(word: int) -> str:
-    return "0b" + format(word, "016b")
+    b = format(word, "016b")
+    return "0b" + ".".join(b[i:i + 4] for i in range(0, 16, 4))
 
 
 class FakeAxis:
 
-    def __init__(self, name, state, mode, diag, error=None, phase=0.0):
-        self.name, self.state, self.mode, self.diag, self.error, self.phase = name, state, mode, diag, error, phase
+    def __init__(self, props, state, mode, diag, error=None, phase=0.0):
+        self.props, self.state, self.mode, self.diag, self.error, self.phase = props, state, mode, diag, error, phase
         self.params = {}           # idn -> dict as DRIVE Connect answers
         self.command_until = {}    # idn -> time the running command finishes
         names = d.catalog()["names"]
@@ -54,16 +56,17 @@ class FakeAxis:
         for idn in ids:
             name = names.get(idn, idn)
             cmd = bool(COMMAND_NAME.search(name))          # "Class 1 diagnostics: C0500 Reset command"
-            self.params[idn] = {"dataState": 0, "name": name, "unit": "", "maxListLength": 0, "min": "", "max": "",
-                                "attribute": ATTR_CMD if cmd else ATTR_RW, "data": "0"}
+            self.params[idn] = {"dataState": 0, "name": name, "unit": "--", "maxListLength": 0, "min": "--",
+                                "max": "--", "attribute": ATTR_CMD if cmd else ATTR_RW,
+                                "data": binary(0) if cmd else "0"}
         self.set(d.DIAG_TEXT, "", ATTR_TEXT_RO, max_len=64)
         self.set(d.AXIS_STATUS, "", ATTR_BIN_RO)
         self.set(d.STM_STATUS, "", ATTR_BIN_RO)
-        self.set(d.CLEAR_ERROR, "0", ATTR_CMD)
+        self.set(d.CLEAR_ERROR, binary(0), ATTR_CMD)
         for c in d.MODE_COMMANDS.values():
-            self.set(c, "0", ATTR_CMD)
+            self.set(c, binary(0), ATTR_CMD)
         self.set("P-0-0001.0.0", "4000", ATTR_PM_ONLY, unit="Hz", lo="4000", hi="16000")
-        self.set("S-0-0051.0.0", "0.0000", ATTR_SIGNED4_RO, unit="mm")
+        self.set("S-0-0051.0.0", "0.0000", ATTR_SIGNED4_RO, unit="\u00b0 ")
         self.set("S-0-0040.0.0", "0.0000", ATTR_SIGNED4_RO, unit="rpm")
         self.set("S-0-0084.0.0", "0.0", ATTR_SIGNED4_1_RO, unit="%")
         self.set("S-0-0380.0.0", "560.0", ATTR_SIGNED4_1_RO, unit="V")
@@ -72,7 +75,7 @@ class FakeAxis:
         self.set("S-0-0091.0.0", "3000.0000", 0x04220000, unit="rpm", lo="0", hi="6000")
         self.refresh()
 
-    def set(self, idn, data, attribute, unit="", lo="", hi="", max_len=0):
+    def set(self, idn, data, attribute, unit="--", lo="--", hi="--", max_len=0):
         p = self.params.setdefault(idn, {"dataState": 0, "name": d.catalog()["names"].get(idn, idn)})
         p.update(data=data, attribute=attribute, unit=unit, min=lo, max=hi, maxListLength=max_len)
 
@@ -81,7 +84,7 @@ class FakeAxis:
         word = STATE_WORD[self.state] | (1 << 13 if self.error else 0)
         self.params[d.AXIS_STATUS]["data"] = binary(word)
         self.params[d.STM_STATUS]["data"] = binary(MODE_BITS[self.mode])
-        self.params[d.DIAG_TEXT]["data"] = self.error or self.diag
+        self.params[d.DIAG_TEXT]["data"] = (self.error or self.diag) + " "      # the drive pads it
         if self.state == "AF":
             t = time.time() + self.phase
             self.params["S-0-0051.0.0"]["data"] = f"{100 * math.sin(t / 3):.4f}"
@@ -90,7 +93,7 @@ class FakeAxis:
         now = time.monotonic()
         for idn, until in list(self.command_until.items()):
             p = self.params[idn]
-            if p["data"] == "0":
+            if d.parse_int(p["data"]) == 0:
                 p["dataState"] = 0
                 del self.command_until[idn]
             else:
@@ -116,16 +119,20 @@ class FakeBus(fakebus.FakeBus):
     def __init__(self, nodes: dict = None):
         super().__init__(NODES if nodes is None else nodes)
         self.drive_lock = threading.RLock()
+        def props(sub, serial, ip, hw, ec):
+            return {"subdevice": sub, "serial": serial, "mac": "02:60:34:fe:03:ed", "ip": ip, "ifc": "eoe0",
+                    "hw": hw, "fw": "AXS-V-0610", "family": "ctrlXDRIVE", "ec-addr": ec}
         self.drives = {
-            "XCS2-7260109033456": {
-                "info": {"deviceType": "XCS2", "serialNumber": "7260109033456", "interface": "eoe0",
-                         "commProtocol": "SIP", "commAddress": ["172.31.254.5"]},
-                "axes": {"subdevice-0": FakeAxis("power supply and axis-1", "AF", "OM", "A0101 Velocity control")}},
-            "XMD2-7260207098639": {
-                "info": {"deviceType": "XMD2", "serialNumber": "7260207098639", "interface": "eoe0",
-                         "commProtocol": "SIP", "commAddress": ["172.31.254.6"]},
-                "axes": {"subdevice-0": FakeAxis("axis-1", "bb", "PM", "A0534 Control section ready for operation"),
-                         "subdevice-1": FakeAxis("axis-2", "Ab", "OM", "A0012 Control and power sections ready for operation",
+            "XCS-7260109033456": {
+                "info": {"driver": "SIP", "interface": "eoe0", "lastSeen": 134384546440126935, "lastSeenDeltaMs": 2800},
+                "axes": {"subdevice-0": FakeAxis(props("0", "XCS-7260109033456", "172.31.254.1", "XCS2-W0007", "1008"),
+                                                 "AF", "OM", "A0101 Velocity control")}},
+            "XMD-7260207098639": {
+                "info": {"driver": "SIP", "interface": "eoe0", "lastSeen": 134384546440126935, "lastSeenDeltaMs": 2800},
+                "axes": {"subdevice-0": FakeAxis(props("0", "XMD-7260207098639", "172.31.254.2", "XMD2-W0016", "1009"),
+                                                 "bb", "PM", "A0534 Control section ready for operation"),
+                         "subdevice-1": FakeAxis(props("1", "XMD-7260207098639", "172.31.254.2", "XMD2-W0016", "1009"),
+                                                 "Ab", "OM", "A0012 Control and power sections ready for operation",
                                                  error="F2028 Excessive deviation", phase=1.0)}},
         }
         self.reads = 0               # Data Layer reads of drive nodes, for tests
@@ -159,12 +166,12 @@ class FakeBus(fakebus.FakeBus):
                 return sorted(self.drives)
             drive = self.drives.get(parts[0]) or self._missing("browse", address)
             if len(parts) == 1:
-                return ["functions", "subdevices"]
+                return ["export-parameter", "firmware-download", "import-parameter", "subdevices"]
             if len(parts) == 2 and parts[1] == "subdevices":
                 return sorted(drive["axes"])
             if len(parts) == 3 and parts[1] == "subdevices":
                 self._axis("browse", address, parts[0], parts[2])
-                return ["can-parameter-ids", "export-parameter", "import-parameter", "sercos-idns"]
+                return ["export-parameter", "identify", "import-parameter", "sercos-idns", "statistics"]
             if len(parts) == 4 and parts[3] == "sercos-idns":
                 ax = self._axis("browse", address, parts[0], parts[2])
                 return sorted(ax.params)
@@ -180,11 +187,11 @@ class FakeBus(fakebus.FakeBus):
         with self.drive_lock:
             self.reads += 1
             if len(parts) == 1 and parts[0] in self.drives:
-                drv = self.drives[parts[0]]
-                axes = drv["axes"]
-                return dict(drv["info"], subDeviceCount=len(axes),
-                            subDevices=[f"{k}:{a.name}" for k, a in sorted(axes.items())],
-                            status=[{"key": k, "value": "online"} for k in sorted(axes)])
+                return dict(self.drives[parts[0]]["info"])
+            if len(parts) == 3 and parts[1] == "subdevices":
+                ax = self._axis("read", address, parts[0], parts[2])
+                return {"driver": "SIP", "driverProperties": [{"key": k, "value": v} for k, v in ax.props.items()],
+                        "lastSeen": 134384546804570641}
             if len(parts) in (5, 6) and parts[1] == "subdevices" and parts[3] == "sercos-idns":
                 ax = self._axis("read", address, parts[0], parts[2])
                 ax.refresh()
@@ -192,7 +199,7 @@ class FakeBus(fakebus.FakeBus):
                 if len(parts) == 5:
                     return dict(p)
                 if parts[5] == "data":
-                    return p["data"]
+                    return [p["data"]]                       # array of string
                 if parts[5] == "dataState":
                     return p["dataState"]
         self._missing("read", address)
@@ -207,14 +214,17 @@ class FakeBus(fakebus.FakeBus):
                 raise BusError(f"write {address}: DL_PERMISSION_DENIED", "DL_PERMISSION_DENIED")
             ax = self._axis("write", address, parts[0], parts[2])
             p = ax.params.get(parts[4]) or self._missing("write", address)
-            if not isinstance(value, str):
-                raise BusError(f"write {address}: DL_TYPE_MISMATCH", "DL_TYPE_MISMATCH")
+            if not (isinstance(value, list) and len(value) == 1 and isinstance(value[0], str)):
+                raise BusError(f"write {address}: DL_TYPE_MISMATCH", "DL_TYPE_MISMATCH")   # array of string
+            value = value[0]
             attr = d.decode_attribute(p["attribute"])
             if attr["readonly"] or (attr["ro_om"] and ax.mode == "OM") or (attr["ro_pm"] and ax.mode != "OM"):
                 raise BusError(f"write {address}: DL_FAILED (write-protected in {ax.mode})", "DL_FAILED")
             if attr["command"]:
-                p["data"] = value
-                if value == d.CMD_START:
+                if d.parse_int(value) is None:
+                    raise BusError(f"write {address}: DL_INVALID_VALUE", "DL_INVALID_VALUE")
+                p["data"] = binary(d.parse_int(value))
+                if d.parse_int(value) == d.CMD_START:
                     ax.command(parts[4])
                 ax.refresh()
                 return
@@ -223,7 +233,8 @@ class FakeBus(fakebus.FakeBus):
                     number = float(value)
                 except ValueError:
                     raise BusError(f"write {address}: DL_INVALID_VALUE", "DL_INVALID_VALUE") from None
-                if (p["min"] != "" and number < float(p["min"])) or (p["max"] != "" and number > float(p["max"])):
+                lo, hi = d.clean(p["min"]), d.clean(p["max"])
+                if (lo and number < float(lo)) or (hi and number > float(hi)):
                     raise BusError(f"write {address}: DL_INVALID_VALUE (outside {p['min']}..{p['max']})",
                                    "DL_INVALID_VALUE")
             p["data"] = value

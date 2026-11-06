@@ -20,9 +20,9 @@ from tests.framework.uidriver import Browser  # noqa: E402
 
 PORT = int(os.environ.get(app.ENV + "_PORT", app.PORT))
 URL = f"http://127.0.0.1:{PORT}/{app.NAME}/"
-XCS = "XCS2-7260109033456/subdevice-0"
-XMD1 = "XMD2-7260207098639/subdevice-0"
-XMD2 = "XMD2-7260207098639/subdevice-1"
+XCS = "XCS-7260109033456/subdevice-0"
+XMD1 = "XMD-7260207098639/subdevice-0"
+XMD2 = "XMD-7260207098639/subdevice-1"
 
 
 def axis(k):

@@ -21,9 +21,9 @@ from app.framework.bus import BusError
 from app.framework.web import TcpServer
 
 BASE = "/" + app.NAME
-XCS = ("XCS2-7260109033456", "subdevice-0")      # AF, OM
-XMD1 = ("XMD2-7260207098639", "subdevice-0")     # bb, PM
-XMD2 = ("XMD2-7260207098639", "subdevice-1")     # Ab, OM, F2028
+XCS = ("XCS-7260109033456", "subdevice-0")      # AF, OM
+XMD1 = ("XMD-7260207098639", "subdevice-0")     # bb, PM
+XMD2 = ("XMD-7260207098639", "subdevice-1")     # Ab, OM, F2028
 
 
 class DriveFactsTest(unittest.TestCase):
@@ -51,6 +51,22 @@ class DriveFactsTest(unittest.TestCase):
             self.assertEqual(d.parse_int(text), value, text)
         self.assertIsNone(d.parse_int("abc"))
         self.assertIsNone(d.parse_int(""))
+
+    def test_drive_connect_formats(self):
+        # as read on the X3 (DRIVE Connect 4.6.3, 2026-11-06)
+        self.assertEqual(d.parse_int("0b1010.0000.0000.0001"), 0xA001)
+        st = d.axis_state("0b1010.0000.0000.0001")
+        self.assertEqual((st["code"], st["error"]), ("Ab", True))
+        self.assertEqual(d.format_like("0b0000.0000.0000.0000", 3), "0b0000.0000.0000.0011")
+        self.assertEqual(d.format_like("0b0000.0000.0000.0011", 0), "0b0000.0000.0000.0000")
+        self.assertEqual(d.format_like("0", 3), "3")
+        self.assertEqual(d.format_like("0x0000", 3), "0x0003")
+        self.assertEqual([d.clean(x) for x in ("--", "\u00b0 ", "Hz", None)], ["", "\u00b0", "Hz", ""])
+        self.assertEqual(d.diagnosis("F2174 Referenzverlust Geber 1 ")["text"], "Referenzverlust Geber 1")
+        a = d.decode_attribute(589825)                 # S-0-0099 on the X3: binary command
+        self.assertTrue(a["command"])
+        a = d.decode_attribute(1611726849)             # P-0-0001 on the X3
+        self.assertTrue(a["ro_om"] and not a["ro_pm"])
 
     def test_axis_state(self):
         self.assertEqual(d.axis_state(0b01 << 14)["code"], "bb")
@@ -101,10 +117,13 @@ class CoreTest(unittest.TestCase):
 
     def test_drives_and_axes(self):
         drives = self.core.drives("t")
-        self.assertEqual([x["id"] for x in drives], ["XCS2-7260109033456", "XMD2-7260207098639"])
+        self.assertEqual([x["id"] for x in drives], ["XCS-7260109033456", "XMD-7260207098639"])
         xmd = drives[1]
-        self.assertEqual([a["name"] for a in xmd["axes"]], ["axis-1", "axis-2"])
-        self.assertEqual((xmd["deviceType"], xmd["interface"], xmd["address"]), ("XMD2", "eoe0", "172.31.254.6"))
+        self.assertEqual([a["name"] for a in xmd["axes"]], ["Axis 1", "Axis 2"])
+        self.assertEqual((xmd["deviceType"], xmd["interface"], xmd["address"], xmd["commProtocol"]),
+                         ("XMD2", "eoe0", "172.31.254.2", "SIP"))
+        self.assertEqual((xmd["axes"][0]["hardware"], xmd["axes"][0]["firmware"], xmd["axes"][0]["ethercat"]),
+                         ("XMD2-W0016", "AXS-V-0610", "1009"))
 
     def test_no_drive_connect(self):
         self.bus.drives = None
@@ -127,6 +146,9 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(p[1]["name"], "Encoder actual values ENC_1: Position")
         self.assertTrue(p[1]["attribute"]["readonly"])
         self.assertEqual(p[2]["code"], "DL_INVALID_ADDRESS")
+        self.assertEqual((p[1]["unit"], p[1]["min"]), ("\u00b0", ""))          # "--" and padding removed
+        diag = self.core.read_params("t", *XMD2, ["S-0-0095"])[0]
+        self.assertFalse(diag["list"])                                       # a text, not a list
         with self.assertRaises(ValueError):
             self.core.read_params("t", *XCS, ["nonsense"])
 
@@ -144,7 +166,7 @@ class CoreTest(unittest.TestCase):
         r = self.core.clear_error("t", *XMD2)
         self.assertEqual(r["result"], "done")
         self.assertEqual(self.core.status("t", *XMD2)["diagnosis"]["kind"], "status")
-        self.assertEqual(self.bus.drives[XMD2[0]]["axes"][XMD2[1]].params[d.CLEAR_ERROR]["data"], "0")
+        self.assertEqual(self.bus.drives[XMD2[0]]["axes"][XMD2[1]].params[d.CLEAR_ERROR]["data"], "0b0000.0000.0000.0000")
 
     def test_mode_command(self):
         self.assertEqual(self.core.run_command("t", *XMD1, d.MODE_COMMANDS["OM"])["result"], "done")
@@ -223,7 +245,7 @@ class WebTest(unittest.TestCase):
         self.assertIn("folders", cat)
 
     def test_axis_routes(self):
-        ax = "/axes/XMD2-7260207098639/subdevice-0"
+        ax = "/axes/XMD-7260207098639/subdevice-0"
         self.assertEqual(self.call("GET", ax + "/status")[1]["mode"], "PM")
         self.assertIn("P-0-0001.0.0", self.call("GET", ax + "/idns")[1])
         status, params = self.call("GET", ax + "/params?idns=P-0-0001,S-0-0095")
@@ -237,7 +259,7 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.call("GET", ax + "/read-all")[1]["state"], "idle")
 
     def test_clear_error_route(self):
-        ax = "/axes/XMD2-7260207098639/subdevice-1"
+        ax = "/axes/XMD-7260207098639/subdevice-1"
         self.assertEqual(self.call("POST", ax + "/clear-error")[1]["result"], "done")
 
     def test_unknown_axis(self):
@@ -245,6 +267,18 @@ class WebTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body[0]["code"], "DL_INVALID_ADDRESS")
         self.assertEqual(self.call("GET", "/axes/NOPE-1/subdevice-0/idns")[0], 502)
+
+
+class DriveConnectBusTest(unittest.TestCase):
+
+    def test_read_out_type_is_used_as_read_type(self):
+        """DRIVE Connect 4.6.3 gives only readOutType; the baseline client needs readType."""
+        from unittest import mock
+        from app import dlbus
+        refs = {"references": {"readOutType": "types/drive/ParameterDetails"}}
+        with mock.patch.object(dlbus.DatalayerBus, "metadata", lambda self, a: {"references": dict(refs["references"])}):
+            bus = dlbus.DriveConnectBus.__new__(dlbus.DriveConnectBus)
+            self.assertEqual(bus.metadata("x")["references"]["readType"], "types/drive/ParameterDetails")
 
 
 if __name__ == "__main__":

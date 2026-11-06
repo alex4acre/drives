@@ -130,7 +130,10 @@ function axisNode(drv, ax) {
   dot.title = "Current diagnosis: not read yet";
   const li = node(ax.name, {
     depth: 1, dot, sub: ax.id.replace("subdevice-", "#"),
-    title: `Axis ${ax.name} (${ax.id}) of ${drv.id}; click to select it`,
+    title: `${ax.name} (${ax.id}) of ${drv.id}` +
+      (ax.hardware ? `\nHardware ${ax.hardware}, firmware ${ax.firmware || "-"}` : "") +
+      (ax.ip ? `\nEoE IP ${ax.ip}` : "") + (ax.ethercat ? `, EtherCAT address ${ax.ethercat}` : "") +
+      "\nClick to select it",
     fill: (ul) => fillAxis(drv, ax, ul),
     onclick: async (item, row) => {
       selectAxis(drv, ax, row);
