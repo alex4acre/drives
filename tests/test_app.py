@@ -68,6 +68,10 @@ class DriveFactsTest(unittest.TestCase):
         a = d.decode_attribute(1611726849)             # P-0-0001 on the X3
         self.assertTrue(a["ro_om"] and not a["ro_pm"])
 
+    def test_mode_is_a_value(self):
+        # S-0-0424 per the parameter reference: 0 OM, 1 CM, 2 PM (the X3 reads "0" in OM)
+        self.assertEqual([d.axis_mode(v) for v in ("0", "1", "2", "7", "x")], ["OM", "CM", "PM", "", ""])
+
     def test_axis_state(self):
         self.assertEqual(d.axis_state(0b01 << 14)["code"], "bb")
         self.assertEqual(d.axis_state(0b10 << 14)["code"], "Ab")

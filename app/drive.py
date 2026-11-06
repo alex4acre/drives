@@ -116,16 +116,11 @@ def axis_state(status_word) -> dict:
 
 
 def axis_mode(stm_status) -> str:
-    """CM / PM / OM from S-0-0424. ASSUMPTION, not confirmed on a device: bit 0 = parameterization mode,
-    bit 1 = configuration mode, neither = operating mode. Returns '' when the value can't be read."""
+    """CM / PM / OM from S-0-0424, a plain value (parameter reference R911425449, 0x2BD2:02): 0 = operating mode (OM),
+    1 = configuration mode (CM), 2 = parameter mode (PM). The XCS2 on the X3 reads "0" in OM.
+    Returns '' when the value can't be read."""
     w = parse_int(stm_status)
-    if w is None:
-        return ""
-    if w & 2:
-        return "CM"
-    if w & 1:
-        return "PM"
-    return "OM"
+    return {0: "OM", 1: "CM", 2: "PM"}.get(w, "") if w is not None else ""
 
 
 # --- diagnosis ---------------------------------------------------------------------------------------------

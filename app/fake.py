@@ -41,7 +41,7 @@ ATTR_SIGNED4_1_RO = 0x71220000  # 4 bytes, signed, 1 decimal, read-only
 ATTR_CMD = 0x00090000           # 2 bytes, binary, procedure command
 COMMAND_NAME = re.compile(r"\bC\d{4}\b")
 
-MODE_BITS = {"CM": 2, "PM": 1, "OM": 0}
+MODE_VALUE = {"OM": 0, "CM": 1, "PM": 2}        # S-0-0424 (reference book 0x2BD2:02)
 STATE_WORD = {"--": 0, "bb": 0b01 << 14, "Ab": 0b10 << 14, "AF": 0b11 << 14}
 
 
@@ -91,7 +91,7 @@ class FakeAxis:
         """Status parameters and moving actual values from the simulated state."""
         word = STATE_WORD[self.state] | (1 << 13 if self.error else 0)
         self.params[d.AXIS_STATUS]["data"] = binary(word)
-        self.params[d.STM_STATUS]["data"] = binary(MODE_BITS[self.mode])
+        self.params[d.STM_STATUS]["data"] = str(MODE_VALUE[self.mode])
         self.params[d.DIAG_TEXT]["data"] = (self.error or self.diag) + " "      # the drive pads it
         if self.state == "AF":
             t = time.time() + self.phase

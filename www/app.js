@@ -299,6 +299,7 @@ function showStatus(st) {
   ["cm", "pm", "om"].forEach((m) => $("st-" + m).classList.toggle("on", st.mode === m.toUpperCase()));
   $("clear-error").disabled = !st.online;
   updateLocks();
+  if (typeof deUpdate === "function" && !$("page-view").hidden) deUpdate();   // locks follow the drive's mode
 }
 
 function setDot(k, st) {

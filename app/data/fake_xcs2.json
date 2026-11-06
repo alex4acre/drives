@@ -621,6 +621,33 @@
    "min": "--",
    "max": "--",
    "maxListLength": 0
+  },
+  "S-0-0161.0.0": {
+   "name": "Acceleration data scaling: Factor",
+   "unit": "--",
+   "attribute": 1611726849,
+   "data": "1",
+   "min": "1",
+   "max": "65535",
+   "maxListLength": 0
+  },
+  "S-0-0162.0.0": {
+   "name": "Acceleration data scaling: Exponent",
+   "unit": "--",
+   "attribute": 1612775425,
+   "data": "-3",
+   "min": "-10",
+   "max": "0",
+   "maxListLength": 0
+  },
+  "S-0-0208.0.0": {
+   "name": "Temperature data scaling: Type",
+   "unit": "--",
+   "attribute": 1073807361,
+   "data": "0b0000.0000.0000.0000",
+   "min": "--",
+   "max": "--",
+   "maxListLength": 0
   }
  }
 }

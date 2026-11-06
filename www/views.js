@@ -371,6 +371,7 @@ function deviceTab(idns) {
 // --- dialogs ---------------------------------------------------------------------------------------------
 
 function openDialog(id) {
+  if (id === "scaling") return openScaling();          // DRIVE Engineering layout (de.js)
   const dlg = DIALOGS[id];
   if (!dlg || !S.sel) return;
   resetPage();

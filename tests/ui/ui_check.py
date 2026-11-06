@@ -10,9 +10,11 @@
 Stop the backend and geckodriver by PID afterwards.
 """
 
+import json
 import os
 import sys
 import time
+import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 import app  # noqa: E402
@@ -27,6 +29,13 @@ XMD2 = "XMD-7260207098639/subdevice-1"
 
 def axis(k):
     return f"document.querySelector('[data-axis=\"{k}\"]')"
+
+
+def radio(legend, label):
+    """JS expression: the radio/check input labelled label in the framed group legend (None if missing)."""
+    return ("(() => { const f = [...document.querySelectorAll('fieldset.gb')].find(f => f.querySelector('legend').textContent === '%s');"
+            " const l = f && [...f.querySelectorAll('label.de-radio')].find(l => l.textContent.trim() === '%s');"
+            " return l ? l.querySelector('input') : null; })()" % (legend, label))
 
 
 def enter(b, selector):
@@ -69,14 +78,44 @@ try:
     b.check(b.js("return [...document.querySelectorAll('.field')].find(f => f.querySelector('.f-label').textContent === 'Position').querySelector('.f-ro').textContent") != pos,
             "live position changes")
     b.shot("1c-axis")
-    # dialogs
+    # Scaling dialog in DRIVE Engineering's layout: values of the XCS2 on the X3 (rotary, deg, absolute, motor shaft, rpm, %)
     b.js("[...document.querySelectorAll('.tree .label')].find(e => e.textContent === 'Scaling').click()")
-    b.check(b.until("$('page-title').textContent.startsWith('Scaling')"), "scaling dialog opens")
-    b.check(b.until("[...document.querySelectorAll('.f-decode')].some(e => !e.hidden && e.textContent.startsWith('rotational, preferred scaling, degrees'))"),
-            "S-0-0076 decoded: rotational, degrees")
-    b.check(b.js("return [...document.querySelectorAll('.f-decode')].some(e => !e.hidden && e.textContent.includes('rev/min'))"),
-            "S-0-0044 decoded: rev/min")
+    b.check(b.until("$('page-title').textContent.startsWith('Axis mechanics / scaling')"), "scaling dialog opens")
+    b.check(b.until(radio("Scaling type", "Rotary") + "?.checked"), "scaling type: Rotary")
+    b.check(b.js("return " + radio("Negation", "No") + ".checked && " + radio("Data reference", "Motor shaft") + ".checked && "
+                 + radio("Position data format", "Absolute") + ".checked"), "negation No, motor shaft, absolute")
+    b.check(b.js("return " + radio("Position data format", "Modulo") + ".disabled && !$('page-body').querySelector('.de-note').hidden"),
+            "locked in OM, with the CM note")
+    b.check(b.js("return [...document.querySelectorAll('.de-box')].some(x => x.value === '36000.0000')"), "max. travel range 36000")
     b.shot("1d-scaling")
+    b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Scaling extended').click()")
+    b.check(b.until(radio("Velocity scaling", "Preferred scaling") + "?.checked"), "extended tab: velocity preferred scaling")
+    b.check(b.js("return " + radio("Torque/force data scaling", "In percent") + ".checked && "
+                 + radio("Temperature scaling", "\u00b0C") + ".checked"), "torque in percent, temperature \u00b0C")
+    b.check(b.js("return [...document.querySelectorAll('fieldset.gb')].find(f => f.querySelector('legend').textContent === 'Velocity scaling').querySelector('select').selectedOptions[0].textContent === 'rpm'"),
+            "velocity unit rpm")
+    b.check(b.js("return [...document.querySelectorAll('.de-out')].some(x => x.textContent === '0.0001')"), "position resolution 0.0001")
+    b.shot("1d2-scaling-ext")
+    # XMD axis 1 is in PM: unlocked; Modulo sets bit 7 of S-0-0076 only
+    b.js(f"{axis(XMD1)}.click()")
+    b.check(b.until("$('st-pm').classList.contains('on')"), "XMD axis 1 in PM")
+    own = f"{axis(XMD1)}.parentElement.querySelector('.node[data-page=\"scaling\"]')"
+    b.check(b.until(own), "the XMD axis's own Scaling entry is listed")
+    b.js(own + ".click()")
+    b.check(b.until("$('page-title').textContent.includes('XMD2 \u00b7 Axis 1')"), "scaling of the XMD axis 1 opens")
+    b.check(b.until(radio("Position scaling", "Modulo") + " && !" + radio("Position scaling", "Modulo") + ".disabled"), "unlocked in PM")
+    b.js(radio("Position scaling", "Modulo") + ".click()")
+    b.check(b.until("$('banner').classList.contains('ok') && $('banner').textContent.includes('S-0-0076')"), "Modulo written")
+    req = urllib.request.Request(URL + "api/v1/axes/XMD-7260207098639/subdevice-0/params?idns=S-0-0076",
+                                 headers={"Authorization": "Bearer dev"})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=5) as r:
+        v = json.loads(r.read())[0]["value"]
+    b.check(v == "0b0000.0000.1000.0010", f"S-0-0076 = {v} (bit 7 set, rest kept)")
+    b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Axis mechanics & scaling').click()")
+    b.check(b.until(radio("Position data format", "Modulo") + "?.checked"), "first tab shows Modulo too")
+    b.shot("1d3-modulo")
+    b.js(f"{axis(XCS)}.click()")
+    b.check(b.until("$('st-om').classList.contains('on')"), "back on the XCS axis")
     b.js("[...document.querySelectorAll('.tree .label')].find(e => e.textContent === 'Limits').click()")
     b.check(b.until("$('page-title').textContent.startsWith('Limits') && document.querySelector('.field input.value')"), "limits dialog opens")
     b.js("const f = [...document.querySelectorAll('.field')].find(f => f.querySelector('.f-idn').textContent === 'S-0-0091'); f.querySelector('input').id = 'vmax'")
