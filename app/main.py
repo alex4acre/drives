@@ -29,7 +29,7 @@ def main():
     dl = rt.start_datalayer(fake=FakeBus)
     rt.at_stop(dl.close)
 
-    core = Core(data_dir, dl.bus, log=rt.log)
+    core = Core(data_dir, dl.bus, log=rt.log, background_bus=dl.client())   # background reads never get a user token
     rt.at_stop(core.stop)
     if dl.provider is not None:
         from app.framework.provider import NodeRegistry

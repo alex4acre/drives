@@ -1,24 +1,229 @@
 # SPDX-License-Identifier: MIT
 
-"""The simulated ctrlX of drive-engineering (DRIVE_ENGINEERING_FAKE=1 and the unit tests).
+"""The simulated ctrlX of drive-engineering (DRIVE_ENGINEERING_FAKE=1 and the unit tests): the DRIVE Connect app's
+devices/drives tree with two drives.
 
-Seed the nodes the app uses with values as a real ctrlX gives them (copy them from a read-only dump of the
-device) and override what the device does differently. The interface is app/framework/fakebus.py.
+Shapes follow the examples in the DRIVE Connect manual (R911417369 Edition 04, 4.5.3 and 4.6.3). NOT yet compared
+with a device: how binary values are written as text, dataState of commands, the S-0-0424 bits, and the error a
+refused write gives. Update this file from a read-only dump of the X3 at .22 once DRIVE Connect runs there.
+
+  XCS2-7260109033456   single axis, enabled (AF) in OM, actual values moving
+  XMD2-7260207098639   double axis: axis 1 in PM, axis 2 with error F2028 (Clear error clears it)
 """
 
+import math
+import re
+import threading
+import time
+
+from app import drive as d
 from app.framework import fakebus
+from app.framework.bus import BusError
 
 NODES = {
     "framework/metrics/system/cpu-utilisation-percent": 12.5,
-    "framework/metrics/system/memavailable-mb": 1450.0,
     "motion/state/opstate": "Running",
-    "scheduler/admin/state": "OPERATING",
-    "demo/flag": False,
-    "demo/position": [0.0, 0.0, 0.0],
 }
+
+ATTR_RW = 0x00110000            # 2 bytes, unsigned decimal, writable in every mode
+ATTR_PM_ONLY = 0x40110000       # ... write-protected in OM
+ATTR_RO = 0x70110000            # write-protected in every mode
+ATTR_BIN_RO = 0x70010000        # 2 bytes, binary, read-only
+ATTR_TEXT_RO = 0x70440000       # list of 1-byte, text, read-only
+ATTR_SIGNED4_RO = 0x74220000    # 4 bytes, signed, 4 decimals, read-only
+ATTR_SIGNED4_1_RO = 0x71220000  # 4 bytes, signed, 1 decimal, read-only
+ATTR_CMD = 0x00090000           # 2 bytes, binary, procedure command
+COMMAND_NAME = re.compile(r"\bC\d{4}\b")
+
+MODE_BITS = {"CM": 2, "PM": 1, "OM": 0}
+STATE_WORD = {"--": 0, "bb": 0b01 << 14, "Ab": 0b10 << 14, "AF": 0b11 << 14}
+
+
+def binary(word: int) -> str:
+    return "0b" + format(word, "016b")
+
+
+class FakeAxis:
+
+    def __init__(self, name, state, mode, diag, error=None, phase=0.0):
+        self.name, self.state, self.mode, self.diag, self.error, self.phase = name, state, mode, diag, error, phase
+        self.params = {}           # idn -> dict as DRIVE Connect answers
+        self.command_until = {}    # idn -> time the running command finishes
+        names = d.catalog()["names"]
+        ids = {i for f in d.catalog()["folders"] for c in f["children"] for i in c["idns"]} | set(names)
+        for idn in ids:
+            name = names.get(idn, idn)
+            cmd = bool(COMMAND_NAME.search(name))          # "Class 1 diagnostics: C0500 Reset command"
+            self.params[idn] = {"dataState": 0, "name": name, "unit": "", "maxListLength": 0, "min": "", "max": "",
+                                "attribute": ATTR_CMD if cmd else ATTR_RW, "data": "0"}
+        self.set(d.DIAG_TEXT, "", ATTR_TEXT_RO, max_len=64)
+        self.set(d.AXIS_STATUS, "", ATTR_BIN_RO)
+        self.set(d.STM_STATUS, "", ATTR_BIN_RO)
+        self.set(d.CLEAR_ERROR, "0", ATTR_CMD)
+        for c in d.MODE_COMMANDS.values():
+            self.set(c, "0", ATTR_CMD)
+        self.set("P-0-0001.0.0", "4000", ATTR_PM_ONLY, unit="Hz", lo="4000", hi="16000")
+        self.set("S-0-0051.0.0", "0.0000", ATTR_SIGNED4_RO, unit="mm")
+        self.set("S-0-0040.0.0", "0.0000", ATTR_SIGNED4_RO, unit="rpm")
+        self.set("S-0-0084.0.0", "0.0", ATTR_SIGNED4_1_RO, unit="%")
+        self.set("S-0-0380.0.0", "560.0", ATTR_SIGNED4_1_RO, unit="V")
+        self.set("S-0-0383.0.0", "38.5", ATTR_SIGNED4_1_RO, unit="°C")
+        self.set("S-0-0384.0.0", "41.0", ATTR_SIGNED4_1_RO, unit="°C")
+        self.set("S-0-0091.0.0", "3000.0000", 0x04220000, unit="rpm", lo="0", hi="6000")
+        self.refresh()
+
+    def set(self, idn, data, attribute, unit="", lo="", hi="", max_len=0):
+        p = self.params.setdefault(idn, {"dataState": 0, "name": d.catalog()["names"].get(idn, idn)})
+        p.update(data=data, attribute=attribute, unit=unit, min=lo, max=hi, maxListLength=max_len)
+
+    def refresh(self):
+        """Status parameters and moving actual values from the simulated state."""
+        word = STATE_WORD[self.state] | (1 << 13 if self.error else 0)
+        self.params[d.AXIS_STATUS]["data"] = binary(word)
+        self.params[d.STM_STATUS]["data"] = binary(MODE_BITS[self.mode])
+        self.params[d.DIAG_TEXT]["data"] = self.error or self.diag
+        if self.state == "AF":
+            t = time.time() + self.phase
+            self.params["S-0-0051.0.0"]["data"] = f"{100 * math.sin(t / 3):.4f}"
+            self.params["S-0-0040.0.0"]["data"] = f"{2000 * math.cos(t / 3):.4f}"
+            self.params["S-0-0084.0.0"]["data"] = f"{25 * math.sin(t):.1f}"
+        now = time.monotonic()
+        for idn, until in list(self.command_until.items()):
+            p = self.params[idn]
+            if p["data"] == "0":
+                p["dataState"] = 0
+                del self.command_until[idn]
+            else:
+                p["dataState"] = 0b0111 if now < until else 0b0011
+
+    def command(self, idn):
+        """A command parameter was set to 3: finish it after a moment, with its effect."""
+        self.command_until[idn] = time.monotonic() + 0.3
+        if idn == d.CLEAR_ERROR and self.error:
+            self.error = None
+            self.state = "Ab" if self.state == "--" else self.state
+        for mode, c in d.MODE_COMMANDS.items():
+            if idn == c:
+                self.mode = mode
+                self.diag = {"CM": "C0400 Activate configuration mode", "PM": "A0534 Control section ready for operation",
+                             "OM": "A0012 Control and power sections ready for operation"}[mode]
+                if mode != "OM" and self.state == "AF":
+                    self.state = "Ab"
 
 
 class FakeBus(fakebus.FakeBus):
 
     def __init__(self, nodes: dict = None):
         super().__init__(NODES if nodes is None else nodes)
+        self.drive_lock = threading.RLock()
+        self.drives = {
+            "XCS2-7260109033456": {
+                "info": {"deviceType": "XCS2", "serialNumber": "7260109033456", "interface": "eoe0",
+                         "commProtocol": "SIP", "commAddress": ["172.31.254.5"]},
+                "axes": {"subdevice-0": FakeAxis("power supply and axis-1", "AF", "OM", "A0101 Velocity control")}},
+            "XMD2-7260207098639": {
+                "info": {"deviceType": "XMD2", "serialNumber": "7260207098639", "interface": "eoe0",
+                         "commProtocol": "SIP", "commAddress": ["172.31.254.6"]},
+                "axes": {"subdevice-0": FakeAxis("axis-1", "bb", "PM", "A0534 Control section ready for operation"),
+                         "subdevice-1": FakeAxis("axis-2", "Ab", "OM", "A0012 Control and power sections ready for operation",
+                                                 error="F2028 Excessive deviation", phase=1.0)}},
+        }
+        self.reads = 0               # Data Layer reads of drive nodes, for tests
+
+    # --- devices/drives --------------------------------------------------------------------------------
+
+    def _split(self, address):
+        parts = address.strip("/").split("/")
+        if parts[:2] != ["devices", "drives"]:
+            return None
+        return parts[2:]
+
+    def _missing(self, what, address):
+        raise BusError(f"{what} {address}: DL_INVALID_ADDRESS", "DL_INVALID_ADDRESS")
+
+    def _axis(self, what, address, drive, sub):
+        try:
+            return self.drives[drive]["axes"][sub]
+        except KeyError:
+            self._missing(what, address)
+
+    def browse(self, address: str) -> list:
+        parts = self._split(address)
+        if parts is None:
+            if address.strip("/") == "devices":
+                return sorted(set(super().browse(address)) | {"drives"})
+            return super().browse(address)
+        self._allowed(f"browse {address}")
+        with self.drive_lock:
+            if not parts:
+                return sorted(self.drives)
+            drive = self.drives.get(parts[0]) or self._missing("browse", address)
+            if len(parts) == 1:
+                return ["functions", "subdevices"]
+            if len(parts) == 2 and parts[1] == "subdevices":
+                return sorted(drive["axes"])
+            if len(parts) == 3 and parts[1] == "subdevices":
+                self._axis("browse", address, parts[0], parts[2])
+                return ["can-parameter-ids", "export-parameter", "import-parameter", "sercos-idns"]
+            if len(parts) == 4 and parts[3] == "sercos-idns":
+                ax = self._axis("browse", address, parts[0], parts[2])
+                return sorted(ax.params)
+            if len(parts) == 5 and parts[3] == "sercos-idns":
+                return ["data", "dataAndAttribute", "dataAsBytes", "dataState", "descAsBytes", "everythingAsBytes"]
+        self._missing("browse", address)
+
+    def read(self, address: str):
+        parts = self._split(address)
+        if parts is None:
+            return super().read(address)
+        self._allowed(f"read {address}")
+        with self.drive_lock:
+            self.reads += 1
+            if len(parts) == 1 and parts[0] in self.drives:
+                drv = self.drives[parts[0]]
+                axes = drv["axes"]
+                return dict(drv["info"], subDeviceCount=len(axes),
+                            subDevices=[f"{k}:{a.name}" for k, a in sorted(axes.items())],
+                            status=[{"key": k, "value": "online"} for k in sorted(axes)])
+            if len(parts) in (5, 6) and parts[1] == "subdevices" and parts[3] == "sercos-idns":
+                ax = self._axis("read", address, parts[0], parts[2])
+                ax.refresh()
+                p = ax.params.get(parts[4]) or self._missing("read", address)
+                if len(parts) == 5:
+                    return dict(p)
+                if parts[5] == "data":
+                    return p["data"]
+                if parts[5] == "dataState":
+                    return p["dataState"]
+        self._missing("read", address)
+
+    def write(self, address: str, value):
+        parts = self._split(address)
+        if parts is None:
+            return super().write(address, value)
+        self._allowed(f"write {address}")
+        with self.drive_lock:
+            if not (len(parts) == 6 and parts[1] == "subdevices" and parts[3] == "sercos-idns" and parts[5] == "data"):
+                raise BusError(f"write {address}: DL_PERMISSION_DENIED", "DL_PERMISSION_DENIED")
+            ax = self._axis("write", address, parts[0], parts[2])
+            p = ax.params.get(parts[4]) or self._missing("write", address)
+            if not isinstance(value, str):
+                raise BusError(f"write {address}: DL_TYPE_MISMATCH", "DL_TYPE_MISMATCH")
+            attr = d.decode_attribute(p["attribute"])
+            if attr["readonly"] or (attr["ro_om"] and ax.mode == "OM") or (attr["ro_pm"] and ax.mode != "OM"):
+                raise BusError(f"write {address}: DL_FAILED (write-protected in {ax.mode})", "DL_FAILED")
+            if attr["command"]:
+                p["data"] = value
+                if value == d.CMD_START:
+                    ax.command(parts[4])
+                ax.refresh()
+                return
+            if attr["format"] in ("unsigned", "signed"):
+                try:
+                    number = float(value)
+                except ValueError:
+                    raise BusError(f"write {address}: DL_INVALID_VALUE", "DL_INVALID_VALUE") from None
+                if (p["min"] != "" and number < float(p["min"])) or (p["max"] != "" and number > float(p["max"])):
+                    raise BusError(f"write {address}: DL_INVALID_VALUE (outside {p['min']}..{p['max']})",
+                                   "DL_INVALID_VALUE")
+            p["data"] = value

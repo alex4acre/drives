@@ -1,12 +1,29 @@
 # SPDX-License-Identifier: MIT
 
-"""REST API of drive-engineering under /drive-engineering/api/v1, and the UI from www/ (routing, errors, bodies, static files and the
-active configuration's load/save hooks: app/framework/web.py)."""
+"""REST API of drive-engineering under /drive-engineering/api/v1, and the UI from www/ (routing, errors, bodies,
+static files and the active configuration's load/save hooks: app/framework/web.py).
+
+  GET  /state                                     app and Data Layer state
+  GET  /config, PATCH /config                     refresh rates
+  GET  /catalog                                   parameter names and folders from the manual
+  GET  /drives                                    drives and axes from DRIVE Connect
+  GET  /axes/<drive>/<sub>/status                 state, mode, diagnosis
+  GET  /axes/<drive>/<sub>/idns[?refresh=1]       all IDNs of the axis
+  GET  /axes/<drive>/<sub>/params?idns=a,b,...    read parameters (max. 200)
+  PUT  /axes/<drive>/<sub>/params/<idn>           {"value": "..."} write, answers the parameter read back
+  POST /axes/<drive>/<sub>/commands/<idn>         run a drive command (start, wait, clear)
+  POST /axes/<drive>/<sub>/clear-error            C0500 (S-0-0099)
+  GET  /axes/<drive>/<sub>/search?q=              IDNs matching IDN, name or last read value
+  GET/POST/DELETE /axes/<drive>/<sub>/read-all    status / start / cancel reading all parameters in the background
+"""
 
 import app
-from app.framework.web import ApiHandler, HttpError
+from app import drive
+from app.framework.web import ApiHandler
 
 core = None          # set by main
+
+AXIS = r"/axes/([^/]+)/([^/]+)"
 
 
 class RequestHandler(ApiHandler):
@@ -15,9 +32,18 @@ class RequestHandler(ApiHandler):
         ("GET", r"/state", "get_state"),
         ("GET", r"/config", "get_config"),
         ("PATCH", r"/config", "patch_config"),
-        ("GET", r"/browse", "browse"),
-        ("GET", r"/node", "read_node"),
-        ("PUT", r"/node", "write_node"),
+        ("GET", r"/catalog", "get_catalog"),
+        ("GET", r"/drives", "get_drives"),
+        ("GET", AXIS + r"/status", "get_status"),
+        ("GET", AXIS + r"/idns", "get_idns"),
+        ("GET", AXIS + r"/params", "get_params"),
+        ("PUT", AXIS + r"/params/([^/]+)", "put_param"),
+        ("POST", AXIS + r"/commands/([^/]+)", "post_command"),
+        ("POST", AXIS + r"/clear-error", "post_clear_error"),
+        ("GET", AXIS + r"/search", "get_search"),
+        ("GET", AXIS + r"/read-all", "get_read_all"),
+        ("POST", AXIS + r"/read-all", "post_read_all"),
+        ("DELETE", AXIS + r"/read-all", "delete_read_all"),
     ]
 
     def get_state(self):
@@ -29,25 +55,45 @@ class RequestHandler(ApiHandler):
     def patch_config(self):
         self.send_json(200, core.update_config(self.read_json()))
 
-    # --- Data Layer access (an example of using the client bus) ---------------------------------
+    def get_catalog(self):
+        self.send_json(200, drive.catalog())
 
-    def browse(self):
-        path = self.q("path")
-        self.send_json(200, {"path": path, "children": core.bus.browse(path)})
+    def get_drives(self):
+        self.send_json(200, core.drives(self.token()))
 
-    def read_node(self):
-        path = self.q("path")
-        if not path:
-            raise HttpError(400, "path is missing")
-        self.send_json(200, {"path": path, "value": core.bus.read(path)})
+    def get_status(self, drv, sub):
+        self.send_json(200, core.status(self.token(), drv, sub))
 
-    def write_node(self):
-        path = self.q("path")
-        d = self.read_json()
-        if not path or "value" not in d:
-            raise HttpError(400, 'path and {"value": ...} are needed')
-        core.bus.write(path, d["value"])
-        self.send_json(200, {"path": path, "value": core.bus.read(path)})
+    def get_idns(self, drv, sub):
+        self.send_json(200, core.idns(self.token(), drv, sub, refresh=self.q("refresh") == "1"))
+
+    def get_params(self, drv, sub):
+        idns = [i for i in self.q("idns").split(",") if i.strip()]
+        self.send_json(200, core.read_params(self.token(), drv, sub, idns))
+
+    def put_param(self, drv, sub, idn):
+        body = self.read_json()
+        if "value" not in body:
+            raise ValueError('{"value": ...} is needed')
+        self.send_json(200, core.write_param(self.token(), drv, sub, idn, body["value"]))
+
+    def post_command(self, drv, sub, idn):
+        self.send_json(200, core.run_command(self.token(), drv, sub, idn))
+
+    def post_clear_error(self, drv, sub):
+        self.send_json(200, core.clear_error(self.token(), drv, sub))
+
+    def get_search(self, drv, sub):
+        self.send_json(200, core.search(self.token(), drv, sub, self.q("q")))
+
+    def get_read_all(self, drv, sub):
+        self.send_json(200, core.read_all_status(drv, sub))
+
+    def post_read_all(self, drv, sub):
+        self.send_json(200, core.read_all(self.token(), drv, sub))
+
+    def delete_read_all(self, drv, sub):
+        self.send_json(200, core.cancel_read_all(drv, sub))
 
     # --- active configuration --------------------------------------------------------------------
 

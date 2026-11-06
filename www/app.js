@@ -1,14 +1,51 @@
 // SPDX-License-Identifier: MIT
-// Drive Engineering UI.
-
-"use strict";
+// Drive Engineering UI: device tree (drives -> axes -> parameter folders), status bar of the selected axis,
+// parameter table with in-place writes, search and "read all parameters".
 // TOKEN, api(), banner(), $() and every() come from framework/ctrlx.js.
 
-async function poll() {
+"use strict";
+
+const CHUNK = 25;              // parameters per read request (the table fills while they come)
+const PAGE = 100;              // rows per page in "All parameters" and long folders
+const LIVE_MAX = 50;           // read-only rows refreshed by "Live values"
+
+const S = {
+  catalog: { names: {}, folders: [] },
+  config: { status_ms: 1000, values_ms: 2000 },
+  drives: [],
+  axisIdns: {},                // "drive/sub" -> [idn] (what the axis really has)
+  status: {},                  // "drive/sub" -> last status
+  sel: null,                   // { drive, sub, label }
+  view: null,                  // { title, idns, page, kind }
+  lastView: null,              // view to go back to when the search is emptied
+  rows: {},                    // idn -> { tr, param }
+  gen: 0,                      // increases with each new view; older loads stop
+};
+
+const key = (drive, sub) => drive + "/" + sub;
+const axisUrl = (drive, sub) => "/axes/" + encodeURIComponent(drive) + "/" + encodeURIComponent(sub);
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+const svg = (path) => {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", path);
+  s.appendChild(p);
+  return s;
+};
+const LOCK = "M18 8h-1V6a5 5 0 0 0-10 0v2H6a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zM9 6a3 3 0 0 1 6 0v2H9V6zm3 11a2 2 0 1 1 0-4 2 2 0 0 1 0 4z";
+
+// --- connection chip ----------------------------------------------------------------------------------
+
+async function pollState() {
   try {
     const s = await api("GET", "/state");
-    $("counter").textContent = s.counter;
-    $("uptime").textContent = s.uptime_s + " s";
     $("conn").textContent = s.connected ? "Data Layer connected" : "Data Layer offline";
     $("conn").className = "chip " + (s.connected ? "ok" : "bad");
   } catch (e) {
@@ -17,48 +54,564 @@ async function poll() {
   }
 }
 
-async function loadConfig() {
-  const c = await api("GET", "/config");
-  $("setpoint").value = c.setpoint;
-}
+// --- tree -----------------------------------------------------------------------------------------------
 
-$("save").onclick = async () => {
+async function loadDrives() {
+  const body = $("tree-body");
   try {
-    const c = await api("PATCH", "/config", { setpoint: Number($("setpoint").value) });
-    $("setpoint").value = c.setpoint;
-    banner("Saved", true);
+    S.drives = await api("GET", "/drives");
   } catch (e) {
-    banner(e.message);
-  }
-};
-
-$("read").onclick = async () => {
-  try {
-    const r = await api("GET", "/node?path=" + encodeURIComponent($("path").value.trim()));
-    $("result").textContent = JSON.stringify(r.value, null, 2);
-    banner("");
-  } catch (e) {
-    $("result").textContent = "";
-    banner(e.message);
-  }
-};
-
-$("write").onclick = async () => {
-  let value;
-  try {
-    value = JSON.parse($("value").value);
-  } catch (e) {
-    banner("The value must be JSON: true, 1.5, \"text\", [1, 2]");
+    body.replaceChildren(el("p", "hint pad", "Drives could not be read: " + e.message));
     return;
   }
+  if (!S.drives.length) {
+    body.replaceChildren(el("p", "hint pad",
+      "DRIVE Connect lists no drives. The EtherCAT master and the drives must be in PreOP or higher."));
+    return;
+  }
+  const ul = el("ul");
+  for (const drv of S.drives) ul.appendChild(driveNode(drv));
+  body.replaceChildren(ul);
+  if (S.sel) {
+    const n = document.querySelector(`[data-axis="${CSS.escape(key(S.sel.drive, S.sel.sub))}"]`);
+    if (n) n.classList.add("sel");
+  }
+}
+
+function node(label, opts = {}) {
+  const li = el("li");
+  const row = el("div", "node");
+  row.style.paddingLeft = (8 + 16 * (opts.depth || 0)) + "px";
+  const tw = el("span", "twisty", opts.leaf ? "" : "▶");
+  row.appendChild(tw);
+  if (opts.dot) row.appendChild(opts.dot);
+  const lab = el("span", "label", label);
+  row.appendChild(lab);
+  if (opts.sub) row.appendChild(el("span", "sub", opts.sub));
+  if (opts.count !== undefined) row.appendChild(el("span", "count", String(opts.count)));
+  if (opts.title) row.title = opts.title;
+  li.appendChild(row);
+  const children = el("ul");
+  children.hidden = true;
+  li.appendChild(children);
+  li.expand = async (open) => {
+    if (opts.leaf) return;
+    const show = open === undefined ? children.hidden : open;
+    if (show && !children.childElementCount && opts.fill) await opts.fill(children);
+    children.hidden = !show;
+    tw.textContent = show ? "▼" : "▶";
+  };
+  row.onclick = async (ev) => {
+    ev.stopPropagation();
+    if (opts.onclick) await opts.onclick(li, row);
+    else await li.expand();
+  };
+  tw.onclick = async (ev) => { ev.stopPropagation(); await li.expand(); };
+  return li;
+}
+
+function driveNode(drv) {
+  const label = drv.deviceType ? `${drv.deviceType} · ${drv.serialNumber || ""}` : drv.id;
+  const title = drv.error ? "This drive could not be read: " + drv.error
+    : `Drive ${drv.id}\nInterface ${drv.interface || "-"}, protocol ${drv.commProtocol || "-"}, address ${drv.address || "-"}`;
+  const li = node(label, {
+    sub: drv.interface || "", title,
+    fill: (ul) => { for (const ax of drv.axes) ul.appendChild(axisNode(drv, ax)); },
+  });
+  if (drv.error) li.appendChild(el("div", "drive-err", drv.error));
+  li.expand(true);
+  return li;
+}
+
+function axisNode(drv, ax) {
+  const k = key(drv.id, ax.id);
+  const dot = el("span", "dot");
+  dot.dataset.dot = k;
+  dot.title = "Current diagnosis: not read yet";
+  const li = node(ax.name, {
+    depth: 1, dot, sub: ax.id.replace("subdevice-", "#"),
+    title: `Axis ${ax.name} (${ax.id}) of ${drv.id}; click to select it`,
+    fill: (ul) => fillAxis(drv, ax, ul),
+    onclick: async (item, row) => {
+      selectAxis(drv, ax, row);
+      document.querySelectorAll(".tree .node[data-axis]").forEach((n) => {
+        if (n !== row && n.parentElement.expand) n.parentElement.expand(false);
+      });
+      await item.expand(true);
+    },
+  });
+  li.firstChild.dataset.axis = k;
+  return li;
+}
+
+async function axisIdns(drive, sub, refresh) {
+  const k = key(drive, sub);
+  if (!S.axisIdns[k] || refresh) {
+    S.axisIdns[k] = await api("GET", axisUrl(drive, sub) + "/idns" + (refresh ? "?refresh=1" : ""));
+  }
+  return S.axisIdns[k];
+}
+
+async function fillAxis(drv, ax, ul) {
+  let idns;
   try {
-    const r = await api("PUT", "/node?path=" + encodeURIComponent($("path").value.trim()), { value });
-    $("result").textContent = JSON.stringify(r.value, null, 2);
-    banner("Written", true);
+    idns = await axisIdns(drv.id, ax.id);
   } catch (e) {
-    banner(e.message);
+    ul.appendChild(el("li", "drive-err", "Parameter list not readable: " + e.message));
+    return;
+  }
+  const have = new Set(idns);
+  const all = node("All parameters", {
+    depth: 2, leaf: true, count: idns.length, title: "Every parameter the drive has, in IDN order",
+    onclick: (_, row) => openView(row, { kind: "all", title: "All parameters", idns: idns.slice() }),
+  });
+  ul.appendChild(all);
+  for (const f of S.catalog.folders) {
+    const sections = f.children.map((c) => ({ ...c, idns: c.idns.filter((i) => have.has(i)) }))
+      .filter((c) => c.idns.length);
+    if (!sections.length) continue;
+    const total = new Set(sections.flatMap((c) => c.idns)).size;
+    ul.appendChild(node(f.title, {
+      depth: 2, count: total, title: `${f.title}: ${total} parameters of this axis`,
+      fill: (sub) => {
+        for (const c of sections) {
+          sub.appendChild(node(c.title, {
+            depth: 3, leaf: true, count: c.idns.length,
+            title: `${c.title} (manual chapter ${c.section})`,
+            onclick: (_, row) => openView(row, { kind: "folder", title: `${f.title} › ${c.title}`, idns: c.idns }),
+          }));
+        }
+      },
+    }));
+  }
+}
+
+function markSelected(row) {
+  document.querySelectorAll(".tree .node.sel").forEach((n) => {
+    if (n !== row && !n.dataset.axis) n.classList.remove("sel");
+  });
+  if (row) row.classList.add("sel");
+}
+
+// --- selection and status bar -----------------------------------------------------------------------
+
+function selectAxis(drv, ax, row) {
+  const changed = !S.sel || S.sel.drive !== drv.id || S.sel.sub !== ax.id;
+  document.querySelectorAll(".tree .node[data-axis]").forEach((n) => n.classList.remove("sel"));
+  row.classList.add("sel");
+  S.sel = { drive: drv.id, sub: ax.id, label: `${drv.deviceType || drv.id} · ${ax.name}` };
+  $("statusbar").hidden = false;
+  $("st-axis").textContent = S.sel.label;
+  if (changed) {
+    S.view = null;
+    S.lastView = null;
+    S.gen += 1;                // stop loads for the previous axis
+    S.rows = {};
+    $("params-body").replaceChildren();
+    banner("");
+    $("search").value = "";
+    $("params-view").hidden = true;
+    $("empty").hidden = false;
+    $("empty").querySelector("h2").textContent = "Pick a folder";
+    $("empty").querySelector("p").textContent =
+      "Open a folder under the axis, “All parameters”, or search the axis with the search field.";
+    showStatus(S.status[key(drv.id, ax.id)]);
+    pollStatus();
+    pollReadAll();
+  }
+}
+
+function showStatus(st) {
+  const state = $("st-state");
+  const diag = $("st-diag");
+  if (!st) {
+    state.textContent = "--";
+    state.className = "state";
+    diag.textContent = "";
+    diag.className = "diag";
+    ["cm", "pm", "om"].forEach((m) => $("st-" + m).classList.remove("on"));
+    return;
+  }
+  state.textContent = st.state;
+  state.className = "state s-" + st.state + (st.error ? " err" : "");
+  state.title = `Axis state (P-0-0115): ${st.stateText}${st.error ? ", drive error" : ""}` +
+    `\nbb ready for power on, Ab drive ready, AF drive enabled, AH Drive Halt, -- not ready`;
+  diag.replaceChildren();
+  if (!st.online) {
+    diag.className = "diag k-error";
+    diag.textContent = "Axis not readable: " + Object.values(st.errors || {})[0];
+  } else {
+    diag.className = "diag k-" + (st.diagnosis.kind || "status");
+    if (st.diagnosis.number) diag.appendChild(el("b", "", st.diagnosis.number));
+    diag.appendChild(document.createTextNode(st.diagnosis.text || ""));
+  }
+  diag.title = "Current diagnosis (S-0-0095): " + diag.textContent;
+  ["cm", "pm", "om"].forEach((m) => $("st-" + m).classList.toggle("on", st.mode === m.toUpperCase()));
+  $("clear-error").disabled = !st.online;
+  updateLocks();
+}
+
+function setDot(k, st) {
+  const dot = document.querySelector(`[data-dot="${CSS.escape(k)}"]`);
+  if (!dot) return;
+  if (!st || !st.online) {
+    dot.className = "dot k-error";
+    dot.title = "Axis not readable";
+    return;
+  }
+  const kind = st.error ? "error" : (st.diagnosis.kind || "status");
+  dot.className = "dot k-" + kind;
+  dot.title = `State ${st.state}, ${st.mode || "?"}: ${st.diagnosis.number} ${st.diagnosis.text}`.trim();
+}
+
+async function pollStatus() {
+  if (!S.sel) return;
+  const { drive, sub } = S.sel;
+  try {
+    const st = await api("GET", axisUrl(drive, sub) + "/status");
+    S.status[key(drive, sub)] = st;
+    if (S.sel && S.sel.drive === drive && S.sel.sub === sub) showStatus(st);
+    setDot(key(drive, sub), st);
+  } catch (e) {
+    banner("Status: " + e.message);
+  }
+}
+
+async function pollDots() {
+  for (const drv of S.drives) {
+    for (const ax of drv.axes || []) {
+      const k = key(drv.id, ax.id);
+      if (S.sel && k === key(S.sel.drive, S.sel.sub)) continue;
+      try {
+        const st = await api("GET", axisUrl(drv.id, ax.id) + "/status");
+        S.status[k] = st;
+        setDot(k, st);
+      } catch (e) {
+        setDot(k, null);
+      }
+    }
+  }
+}
+
+$("clear-error").onclick = async () => {
+  if (!S.sel) return;
+  const btn = $("clear-error");
+  btn.disabled = true;
+  try {
+    const r = await api("POST", axisUrl(S.sel.drive, S.sel.sub) + "/clear-error");
+    const d = r.diagnosis;
+    if (r.result === "done") banner(`Clear error done: ${d.number} ${d.text}`.trim(), true);
+    else banner(`Clear error: ${r.result} – ${d.number} ${d.text}`);
+  } catch (e) {
+    banner("Clear error: " + e.message);
+  } finally {
+    btn.disabled = false;
+    pollStatus();
   }
 };
 
-loadConfig().catch((e) => banner(e.message));
-every(1000, poll);
+// --- parameter table ---------------------------------------------------------------------------------
+
+function openView(row, view) {
+  markSelected(row);
+  $("search").value = "";
+  S.lastView = null;
+  showView({ ...view, page: 0 });
+}
+
+function showView(view) {
+  S.view = view;
+  const gen = ++S.gen;
+  $("empty").hidden = true;
+  $("params-view").hidden = false;
+  const pages = Math.max(1, Math.ceil(view.idns.length / PAGE));
+  view.page = Math.min(view.page || 0, pages - 1);
+  const shown = view.idns.slice(view.page * PAGE, (view.page + 1) * PAGE);
+  $("view-title").textContent = view.title;
+  $("pager").hidden = pages <= 1;
+  $("page-info").textContent =
+    `${view.page * PAGE + 1}–${view.page * PAGE + shown.length} of ${view.idns.length}`;
+  $("prev").disabled = view.page === 0;
+  $("next").disabled = view.page >= pages - 1;
+  const body = $("params-body");
+  body.replaceChildren();
+  S.rows = {};
+  if (!shown.length) {
+    const tr = el("tr");
+    const td = el("td", "hint", view.kind === "search" ? "Nothing found on this axis." : "No parameters.");
+    td.colSpan = 7;
+    tr.appendChild(td);
+    body.appendChild(tr);
+    return;
+  }
+  for (const idn of shown) {
+    const tr = el("tr", "loading");
+    S.rows[idn] = { tr, param: null };
+    fillRow(idn, { idn, name: S.catalog.names[idn] || "" }, true);
+    body.appendChild(tr);
+  }
+  readRows(shown, gen);
+}
+
+async function readRows(idns, gen) {
+  const { drive, sub } = S.sel;
+  for (let i = 0; i < idns.length; i += CHUNK) {
+    if (gen !== S.gen) return;
+    const part = idns.slice(i, i + CHUNK);
+    try {
+      const params = await api("GET", axisUrl(drive, sub) + "/params?idns=" + encodeURIComponent(part.join(",")));
+      if (gen !== S.gen) return;
+      for (const p of params) fillRow(p.idn, p);
+    } catch (e) {
+      if (gen !== S.gen) return;
+      banner("Reading parameters: " + e.message);
+      for (const idn of part) fillRow(idn, { idn, name: S.catalog.names[idn] || "", error: e.message });
+    }
+  }
+}
+
+function currentMode() {
+  const st = S.sel && S.status[key(S.sel.drive, S.sel.sub)];
+  return st ? st.mode : "";
+}
+
+function protectedNow(attr) {
+  if (!attr || attr.readonly === undefined) return false;
+  if (attr.readonly) return true;
+  const mode = currentMode();
+  if (mode === "OM") return attr.ro_om;
+  if (mode === "PM" || mode === "CM") return attr.ro_pm;
+  return false;
+}
+
+function lockTitle(attr) {
+  if (!attr || attr.readonly === undefined) return "";
+  if (attr.readonly) return "Read-only";
+  const where = [attr.ro_pm ? "PM/CM" : "", attr.ro_om ? "OM" : ""].filter(Boolean);
+  return where.length ? "Write-protected in " + where.join(" and ") : "Writable in every mode";
+}
+
+function fillRow(idn, p, loading) {
+  const r = S.rows[idn];
+  if (!r) return;
+  const tr = r.tr;
+  const input = tr.querySelector("input.value");
+  if (input && (input === document.activeElement || input.classList.contains("dirty"))) {
+    r.param = { ...r.param, ...p, value: r.param ? r.param.value : p.value };
+    return;                    // don't overwrite what the user is typing
+  }
+  r.param = p;
+  tr.className = loading ? "loading" : (p.error ? "err" : "");
+  tr.replaceChildren();
+  const tdIdn = el("td", "idn", idn);
+  tdIdn.title = "IDN " + idn;
+  const tdName = el("td", "", p.name || "");
+  tdName.title = p.name || "";
+  const tdVal = el("td", "val");
+  const attr = p.attribute || {};
+  if (loading) {
+    tdVal.textContent = "reading …";
+  } else if (p.error) {
+    tdVal.textContent = p.error;
+    tdVal.title = p.error;
+  } else if (attr.command) {
+    const span = el("span", "ro", String(p.value ?? ""));
+    const btn = el("button", "secondary run", "Run");
+    btn.title = `Run command ${p.name || idn}: start it, wait for the drive's acknowledgment, then clear it again`;
+    btn.onclick = () => runCommand(idn, p, btn);
+    tdVal.append(btn, " ", span);
+  } else if (attr.readonly || p.list) {
+    const span = el("span", "ro", String(p.value ?? ""));
+    span.title = p.list ? "List parameter (shown as text; editing lists comes later)" : "Read-only value";
+    tdVal.appendChild(span);
+  } else {
+    const inp = el("input", "value");
+    inp.type = "text";
+    inp.value = String(p.value ?? "");
+    inp.dataset.orig = inp.value;
+    inp.title = "Edit and press Enter to write it to the drive (Esc: undo). " + lockTitle(attr);
+    inp.oninput = () => inp.classList.toggle("dirty", inp.value !== inp.dataset.orig);
+    inp.onkeydown = (ev) => {
+      if (ev.key === "Enter") writeParam(idn, inp);
+      if (ev.key === "Escape") {
+        inp.value = inp.dataset.orig;
+        inp.classList.remove("dirty", "bad");
+      }
+    };
+    tdVal.appendChild(inp);
+  }
+  const tdUnit = el("td", "num", p.unit || "");
+  tdUnit.title = "Unit";
+  const tdMin = el("td", "num", p.min ?? "");
+  tdMin.title = "Smallest value the drive accepts";
+  const tdMax = el("td", "num", p.max ?? "");
+  tdMax.title = "Largest value the drive accepts";
+  const tdLock = el("td", "lock");
+  tr.append(tdIdn, tdName, tdVal, tdUnit, tdMin, tdMax, tdLock);
+  updateLock(idn);
+}
+
+function updateLock(idn) {
+  const r = S.rows[idn];
+  if (!r || !r.param || r.param.error) return;
+  const td = r.tr.querySelector("td.lock");
+  if (!td) return;
+  const attr = r.param.attribute || {};
+  td.replaceChildren();
+  td.title = lockTitle(attr);
+  if (protectedNow(attr)) td.appendChild(svg(LOCK));
+}
+
+function updateLocks() {
+  for (const idn of Object.keys(S.rows)) updateLock(idn);
+}
+
+async function writeParam(idn, inp) {
+  const { drive, sub } = S.sel;
+  inp.disabled = true;
+  try {
+    const p = await api("PUT", axisUrl(drive, sub) + "/params/" + encodeURIComponent(idn), { value: inp.value });
+    inp.classList.remove("dirty", "bad");
+    inp.blur();
+    if (p.error) throw new Error(p.error);
+    fillRow(idn, p);
+    const fresh = S.rows[idn] && S.rows[idn].tr.querySelector("input.value");
+    if (fresh) {
+      fresh.classList.add("saved");
+      setTimeout(() => fresh.classList.remove("saved"), 1500);
+    }
+    banner(`${idn} written: ${p.value}${p.unit ? " " + p.unit : ""}`, true);
+  } catch (e) {
+    inp.classList.add("bad");
+    inp.title = "Not written: " + e.message;
+    banner(`${idn} not written: ${e.message}`);
+  } finally {
+    inp.disabled = false;
+  }
+}
+
+async function runCommand(idn, p, btn) {
+  const { drive, sub } = S.sel;
+  btn.disabled = true;
+  try {
+    const r = await api("POST", axisUrl(drive, sub) + "/commands/" + encodeURIComponent(idn));
+    const d = r.diagnosis;
+    const text = `${p.name || idn}: ${r.result}` + (d.number ? ` – ${d.number} ${d.text}` : "");
+    banner(text, r.result === "done");
+  } catch (e) {
+    banner(`${p.name || idn}: ${e.message}`);
+  } finally {
+    btn.disabled = false;
+    pollStatus();
+  }
+}
+
+async function liveValues() {
+  if (!S.view || !S.sel || !$("auto").checked) return;
+  const idns = Object.entries(S.rows)
+    .filter(([, r]) => r.param && !r.param.error && r.param.attribute && r.param.attribute.readonly && !r.param.list)
+    .map(([idn]) => idn)
+    .slice(0, LIVE_MAX);
+  if (!idns.length) return;
+  const gen = S.gen;
+  const params = await api("GET", axisUrl(S.sel.drive, S.sel.sub) + "/params?idns=" + encodeURIComponent(idns.join(",")));
+  if (gen !== S.gen) return;
+  for (const p of params) if (!p.error) fillRow(p.idn, p);
+}
+
+$("refresh").onclick = () => { if (S.view) showView(S.view); };
+$("prev").onclick = () => { S.view.page -= 1; showView(S.view); };
+$("next").onclick = () => { S.view.page += 1; showView(S.view); };
+$("reload-drives").onclick = () => loadDrives();
+
+// --- search -----------------------------------------------------------------------------------------
+
+let searchTimer = null;
+$("search").oninput = () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(doSearch, 300);
+};
+
+async function doSearch() {
+  if (!S.sel) return;
+  const q = $("search").value.trim();
+  if (!q) {
+    if (S.lastView) showView(S.lastView);
+    else $("params-view").hidden = !S.view;
+    S.lastView = null;
+    return;
+  }
+  if (!S.lastView && S.view && S.view.kind !== "search") S.lastView = S.view;
+  try {
+    const idns = await api("GET", axisUrl(S.sel.drive, S.sel.sub) + "/search?q=" + encodeURIComponent(q));
+    if ($("search").value.trim() !== q) return;
+    showView({ kind: "search", title: `Search “${q}”: ${idns.length}${idns.length >= 200 ? "+" : ""} found`, idns, page: 0 });
+  } catch (e) {
+    banner("Search: " + e.message);
+  }
+}
+
+// --- read all parameters ------------------------------------------------------------------------------
+
+let readAllTimer = null;
+
+function showReadAll(job) {
+  const btn = $("read-all");
+  const st = $("read-all-state");
+  if (job.state === "running") {
+    btn.textContent = "Stop reading";
+    btn.title = "Stop reading all parameters";
+    st.textContent = `${job.done} / ${job.total}`;
+  } else {
+    btn.textContent = "Read all parameters";
+    btn.title = "Read every parameter of this axis once in the background, so the search also finds names and values the manual doesn't list";
+    st.textContent = job.state === "done" ? `${job.cached ?? job.done} read` + (job.errors ? `, ${job.errors} not readable` : "")
+      : job.state === "cancelled" ? `stopped at ${job.done} / ${job.total}` : "";
+  }
+}
+
+async function pollReadAll() {
+  clearTimeout(readAllTimer);
+  if (!S.sel) return;
+  const { drive, sub } = S.sel;
+  try {
+    const job = await api("GET", axisUrl(drive, sub) + "/read-all");
+    if (!S.sel || S.sel.drive !== drive || S.sel.sub !== sub) return;
+    showReadAll(job);
+    if (job.state === "running") readAllTimer = setTimeout(pollReadAll, 1000);
+  } catch (e) {
+    $("read-all-state").textContent = "";
+  }
+}
+
+$("read-all").onclick = async () => {
+  if (!S.sel) return;
+  const url = axisUrl(S.sel.drive, S.sel.sub) + "/read-all";
+  try {
+    const running = $("read-all").textContent === "Stop reading";
+    showReadAll(await api(running ? "DELETE" : "POST", url));
+    pollReadAll();
+  } catch (e) {
+    banner("Read all parameters: " + e.message);
+  }
+};
+
+// --- start ---------------------------------------------------------------------------------------------
+
+async function start() {
+  try {
+    S.config = await api("GET", "/config");
+  } catch (e) { /* defaults */ }
+  try {
+    S.catalog = await api("GET", "/catalog");
+  } catch (e) {
+    banner("Parameter folders not loaded: " + e.message);
+  }
+  every(5000, pollState);
+  await loadDrives();
+  every(S.config.status_ms, pollStatus);
+  every(S.config.values_ms, () => liveValues().catch(() => {}));
+  every(5000, pollDots);
+}
+
+start();

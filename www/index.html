@@ -10,41 +10,82 @@
 <body>
   <header>
     <h1>Drive Engineering</h1>
-    <span id="conn" class="chip">...</span>
+    <span id="conn" class="chip" title="Connection of this app to the ctrlX Data Layer">...</span>
   </header>
+
+  <!-- status bar of the selected axis, like the one in ctrlX DRIVE Engineering -->
+  <div id="statusbar" class="statusbar" hidden>
+    <span id="st-state" class="state" title="Axis state (P-0-0115): bb ready for power on, Ab drive ready, AF drive enabled, AH Drive Halt, -- not ready">--</span>
+    <span id="st-axis" class="axis-name" title="Selected drive and axis">-</span>
+    <span id="st-diag" class="diag" title="Current diagnosis of the axis (S-0-0095); click for the description in the Bosch Rexroth documentation"></span>
+    <span class="modes" title="Drive mode (S-0-0424): CM configuration, PM parameterization, OM operating mode">
+      <span id="st-cm" class="mode">CM</span><span id="st-pm" class="mode">PM</span><span id="st-om" class="mode">OM</span>
+    </span>
+    <button id="clear-error" class="icon-btn danger-outline" title="Clear error: runs command C0500 (S-0-0099) on this axis">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 0 1 6.32 12.9L7.1 5.68A7.96 7.96 0 0 1 12 4zm0 16a8 8 0 0 1-6.32-12.9L16.9 18.32A7.96 7.96 0 0 1 12 20z"/></svg>
+      <span>Clear error</span>
+    </button>
+  </div>
   <div id="banner" class="banner" hidden></div>
 
-  <main>
-    <section class="card">
-      <h2>State</h2>
-      <dl class="grid">
-        <dt>Counter</dt><dd id="counter">-</dd>
-        <dt>Uptime</dt><dd id="uptime">-</dd>
-      </dl>
-    </section>
+  <div class="layout">
+    <nav id="tree" class="tree" aria-label="Drives, axes and parameter folders">
+      <div class="tree-head">
+        <span>Drives</span>
+        <button id="reload-drives" class="icon-btn" title="Reload the drive list from the DRIVE Connect app">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+        </button>
+      </div>
+      <div id="tree-body"><p class="hint pad">Loading drives ...</p></div>
+    </nav>
 
-    <section class="card">
-      <h2>Setpoint</h2>
-      <p class="hint">Also writable as the Data Layer node <code>drive-engineering/setpoint</code>.</p>
-      <div class="row">
-        <input id="setpoint" type="number" step="any">
-        <button id="save" class="primary">Save</button>
+    <section class="work">
+      <div id="empty" class="empty">
+        <h2>No axis selected</h2>
+        <p class="hint">Pick an axis on the left. The drives come from the <b>DRIVE Connect</b> app; a drive it hasn't found is not listed here.</p>
       </div>
-    </section>
 
-    <section class="card">
-      <h2>Data Layer node</h2>
-      <div class="row">
-        <input id="path" type="text" placeholder="e.g. framework/metrics/system/cpu-utilisation-percent">
-        <button id="read">Read</button>
+      <div id="params-view" hidden>
+        <div class="toolbar">
+          <h2 id="view-title" title="The folder or search shown below">-</h2>
+          <label class="search" title="Search this axis by IDN (e.g. S-0-0051 or p-0-1), name or last read value">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+            <input id="search" type="search" placeholder="Search IDN, name, value" autocomplete="off">
+          </label>
+          <label class="check" title="Read the values shown again every few seconds">
+            <input id="auto" type="checkbox" checked> Live values
+          </label>
+          <button id="refresh" class="icon-btn" title="Read the parameters shown again now">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+          </button>
+          <button id="read-all" class="secondary" title="Read every parameter of this axis once in the background, so the search also finds names and values the manual doesn't list">Read all parameters</button>
+          <span id="read-all-state" class="hint" title="Progress of reading all parameters"></span>
+        </div>
+        <div class="table-wrap">
+          <table id="params">
+            <thead>
+              <tr>
+                <th title="Parameter number (IDN)">IDN</th>
+                <th title="Parameter name as the drive reports it">Name</th>
+                <th title="Current value; edit and press Enter to write it to the drive">Value</th>
+                <th title="Unit">Unit</th>
+                <th title="Smallest value the drive accepts">Min</th>
+                <th title="Largest value the drive accepts">Max</th>
+                <th title="Write access in the current mode"></th>
+              </tr>
+            </thead>
+            <tbody id="params-body"></tbody>
+          </table>
+        </div>
+        <div id="pager" class="pager" hidden>
+          <button id="prev" class="secondary" title="Previous page">&lsaquo; Previous</button>
+          <span id="page-info" class="hint" title="Parameters shown"></span>
+          <button id="next" class="secondary" title="Next page">Next &rsaquo;</button>
+        </div>
       </div>
-      <div class="row">
-        <input id="value" type="text" placeholder="value as JSON, e.g. true, 1.5, &quot;text&quot;, [1,2]">
-        <button id="write">Write</button>
-      </div>
-      <pre id="result"></pre>
     </section>
-  </main>
+  </div>
+
   <script src="framework/ctrlx.js"></script>
   <script src="app.js"></script>
 </body>
