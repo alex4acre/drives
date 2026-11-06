@@ -198,6 +198,53 @@ class CoreTest(unittest.TestCase):
                 self.core.status("t", drv, sub)
 
 
+class ParallelReadTest(unittest.TestCase):
+    """DRIVE Connect answers one parameter in ~40 ms; 25 reads must not take 25 x 40 ms."""
+
+    def test_reads_run_in_parallel(self):
+        import contextlib
+
+        class SlowBus:
+            active = 0
+            peak = 0
+            lock = threading.Lock()
+
+            def __init__(self, fake):
+                self.fake = fake
+
+            @contextlib.contextmanager
+            def session(self, token=""):
+                yield self
+
+            def read(self, address):
+                with SlowBus.lock:
+                    SlowBus.active += 1
+                    SlowBus.peak = max(SlowBus.peak, SlowBus.active)
+                time.sleep(0.05)
+                try:
+                    return self.fake.read(address)
+                finally:
+                    with SlowBus.lock:
+                        SlowBus.active -= 1
+
+            def is_connected(self):
+                return True
+
+        fake = FakeBus()
+        with tempfile.TemporaryDirectory() as tmp:
+            core = Core(tmp, fake, log=lambda m: None, read_buses=[SlowBus(fake) for _ in range(8)])
+            idns = d.catalog()["folders"][0]["children"][0]["idns"][:8] + ["P-0-0001", "S-0-0095", "P-0-0115",
+                                                                          "S-0-0424", "S-0-0051", "S-0-0040"]
+            idns = (idns * 2)[:25]
+            t = time.monotonic()
+            out = core.read_params("t", *XCS, idns)
+            took = time.monotonic() - t
+            core.stop()
+        self.assertEqual([p["idn"] for p in out], [d.normalize_idn(i) for i in idns])     # order kept
+        self.assertGreaterEqual(SlowBus.peak, 4)
+        self.assertLess(took, 0.6, f"25 reads took {took:.2f} s")
+
+
 class WebTest(unittest.TestCase):
 
     @classmethod

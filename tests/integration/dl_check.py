@@ -21,7 +21,7 @@ import ctrlxdatalayer
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 import app  # noqa: E402
 from app.core import Core  # noqa: E402
-from app.framework.bus import BusError, DatalayerBus  # noqa: E402
+from app.framework.bus import BusError  # noqa: E402
 from app.framework.provider import NodeRegistry  # noqa: E402
 from app.provider import register  # noqa: E402
 
@@ -40,32 +40,42 @@ def main():
     system.start(True)                         # with a broker: this is the local Data Layer
     provider = system.factory().create_provider("ipc://")
     check(provider.start() == ctrlxdatalayer.variant.Result.OK, "provider started with a local broker")
-    bus = DatalayerBus(system, "ipc://")
+    from app.core import Pool
+    from app.dlbus import DriveConnectBus
+    bus = DriveConnectBus(system, "ipc://")
+    readers = [DriveConnectBus(system, "ipc://") for _ in range(8)]
     tmp = tempfile.TemporaryDirectory()
-    core = Core(tmp.name, bus, log=print)
+    core = Core(tmp.name, bus, log=print, read_buses=readers)
     registry = NodeRegistry(provider, R, log=print)
     register(registry, core)
     core.start()
     time.sleep(0.5)
     try:
-        check(bus.is_connected(), "client connected")
+        check(bus.is_connected() and all(r.is_connected() for r in readers), "9 clients connected")
         children = bus.browse(R)
-        check(sorted(children) == ["counter", "setpoint", "state"], f"browse {R} -> {children}")
-        check(isinstance(bus.read(f"{R}/counter"), int), "read counter (uint64)")
-        check(bus.read(f"{R}/setpoint") == 0.0, "read setpoint (float64)")
-        bus.write(f"{R}/setpoint", 4.25)
-        check(core.config["setpoint"] == 4.25 and bus.read(f"{R}/setpoint") == 4.25, "write setpoint through the Data Layer")
+        check(sorted(children) == ["state"], f"browse {R} -> {children}")
         state = json.loads(bus.read(f"{R}/state"))
-        check(state.get("setpoint") == 4.25, f"read state (JSON string) -> {state}")
+        check(state.get("connected") is True, f"read state (JSON string) -> {state}")
+        # the parallel read pool: 200 reads over 8 clients from 8 threads, results in order
+        pool = Pool(readers, "check")
+        out = pool.map(lambda b, i: (i, json.loads(b.read(f"{R}/state"))["connected"]), list(range(200)))
+        pool.stop()
+        check([i for i, _ in out] == list(range(200)) and all(c for _, c in out), "200 parallel reads over 8 clients")
         try:
-            bus.write(f"{R}/counter", 5)
-            check(False, "writing the read-only counter is refused")
+            bus.write(f"{R}/state", "x")
+            check(False, "writing the read-only state is refused")
         except BusError as e:
-            check(e.code == "DL_PERMISSION_DENIED", f"writing the read-only counter is refused ({e.code})")
+            check(e.code == "DL_PERMISSION_DENIED", f"writing the read-only state is refused ({e.code})")
+        try:
+            bus.read(f"{R}/nothing")
+            check(False, "reading a missing node fails")
+        except BusError as e:
+            check(e.code == "DL_INVALID_ADDRESS", f"reading a missing node fails ({e.code})")
     finally:
         registry.clear()
         core.stop()
-        bus.close()
+        for b in [bus] + readers:
+            b.close()
         provider.stop()
         provider.close()
         system.stop(True)

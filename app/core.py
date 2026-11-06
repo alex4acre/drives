@@ -19,9 +19,11 @@ User actions run with the user's token (bus.session); the background job uses it
 """
 
 import os
+import queue
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from app import drive as d
 from app.framework.appdata import JsonFile
@@ -63,11 +65,40 @@ class Axis:
         self.job = {"state": "idle", "done": 0, "total": 0, "errors": 0, "started": None, "finished": None}
 
 
+class Pool:
+    """Data Layer clients that read in parallel. DRIVE Connect answers one parameter in about 40 ms over EoE and
+    allows 15 parallel requests per interface (drive/network-interfaces/eoe0/parallel-communication-limit, X3
+    2026-11-06), so reading one parameter at a time made a 100-row page take 4 s."""
+
+    def __init__(self, buses, name):
+        self.free = queue.Queue()
+        for b in buses:
+            self.free.put(b)
+        self.size = len(buses)
+        self.executor = ThreadPoolExecutor(max_workers=self.size, thread_name_prefix=name)
+
+    def map(self, fn, items, token=""):
+        """fn(bus, item) for each item, in parallel; results in the order of items."""
+        def one(item):
+            bus = self.free.get()
+            try:
+                with bus.session(token):
+                    return fn(bus, item)
+            finally:
+                self.free.put(bus)
+        return list(self.executor.map(one, items))
+
+    def stop(self):
+        self.executor.shutdown(wait=False, cancel_futures=True)
+
+
 class Core:
 
-    def __init__(self, data_dir: str, bus, log=print, background_bus=None):
-        self.bus = bus
+    def __init__(self, data_dir: str, bus, log=print, background_bus=None, read_buses=None, background_buses=None):
+        self.bus = bus                                   # browse, writes, commands (with the user's token)
         self.bg_bus = background_bus or bus
+        self.reads = Pool(read_buses or [bus], "read")                       # user reads, with the user's token
+        self.bg_reads = Pool(background_buses or [self.bg_bus], "read-all")  # "read all", never with a user token
         self.log = log
         self.settings = JsonFile(os.path.join(data_dir, "config.json"), validate, log)
         self.lock = threading.Lock()
@@ -86,6 +117,8 @@ class Core:
 
     def stop(self):
         self._stop.set()
+        self.reads.stop()
+        self.bg_reads.stop()
 
     # --- helpers -----------------------------------------------------------------------------------------
 
@@ -196,8 +229,8 @@ class Core:
         idns = [d.normalize_idn(i) for i in idns]
         if len(idns) > 200:
             raise ValueError("at most 200 parameters per request")
-        with self.bus.session(token):
-            return [self._read_one(self.bus, drive, sub, idn) for idn in idns]
+        self.axis_path(drive, sub)                      # checks the names before any thread starts
+        return self.reads.map(lambda bus, idn: self._read_one(bus, drive, sub, idn), idns, token)
 
     def idns(self, token: str, drive: str, sub: str, refresh=False) -> list:
         ax = self.axis(drive, sub)
@@ -221,15 +254,20 @@ class Core:
 
     def status(self, token: str, drive: str, sub: str) -> dict:
         """State (bb/Ab/AF/AH), mode (CM/PM/OM) and the current diagnosis of one axis."""
-        with self.bus.session(token):
-            values = {}
-            errors = {}
-            for idn in d.STATUS_IDNS:
-                try:
-                    raw = self.bus.read(self.param_path(drive, sub, idn))
-                    values[idn] = raw.get("data") if isinstance(raw, dict) else raw
-                except BusError as e:
-                    errors[idn] = str(e)
+        self.axis_path(drive, sub)
+
+        def one(bus, idn):
+            try:
+                raw = bus.read(self.param_path(drive, sub, idn))
+                return idn, (raw.get("data") if isinstance(raw, dict) else raw), None
+            except BusError as e:
+                return idn, None, str(e)
+        values, errors = {}, {}
+        for idn, value, err in self.reads.map(one, d.STATUS_IDNS, token):
+            if err:
+                errors[idn] = err
+            else:
+                values[idn] = value
         st = d.axis_state(values.get(d.AXIS_STATUS))
         return {"state": st["code"], "stateText": st["text"], "error": st["error"],
                 "mode": d.axis_mode(values.get(d.STM_STATUS)),
@@ -310,13 +348,18 @@ class Core:
 
     def _read_all(self, drive, sub, idns):
         ax = self.axis(drive, sub)
-        for idn in idns:
+
+        def one(bus, idn):
             if self._stop.is_set() or ax.job["state"] != "running":
-                break
-            p = self._read_one(self.bg_bus, drive, sub, idn)
+                return
+            p = self._read_one(bus, drive, sub, idn)
             with ax.lock:
                 ax.job["done"] += 1
                 ax.job["errors"] += 1 if "error" in p else 0
+        for i in range(0, len(idns), 50):               # in blocks, so a cancel stops soon
+            if self._stop.is_set() or ax.job["state"] != "running":
+                break
+            self.bg_reads.map(one, idns[i:i + 50])
         with ax.lock:
             if ax.job["state"] == "running":
                 ax.job["state"] = "done"

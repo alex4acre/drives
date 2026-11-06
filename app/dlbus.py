@@ -45,14 +45,19 @@ class DriveConnectBus(DatalayerBus):
                 return json.loads(js.get_string())
 
 
-def attach(dl):
-    """Replace the runtime's client(s) with DriveConnectBus; returns (user bus, background bus). In fake mode the
-    fake bus is used as it is."""
+READ_CLIENTS = 8          # parallel user reads (DRIVE Connect allows 15 per interface; leave room for its own UI
+BACKGROUND_CLIENTS = 4    # and DRIVE Engineering)
+
+
+def attach(dl) -> dict:
+    """The app's clients for DRIVE Connect: {"bus", "background_bus", "read_buses", "background_buses"} (Core's
+    arguments). In fake mode the fake bus serves them all."""
     if dl.fake:
-        return dl.bus, dl.bus
-    buses = []
-    for _ in range(2):
+        return {"bus": dl.bus, "background_bus": dl.bus, "read_buses": [dl.bus], "background_buses": [dl.bus]}
+
+    def new():
         bus = DriveConnectBus(dl.system, dl.connection)
         dl._clients.append(bus)            # closed by DataLayer.close() before the system stops
-        buses.append(bus)
-    return buses[0], buses[1]
+        return bus
+    return {"bus": new(), "background_bus": new(), "read_buses": [new() for _ in range(READ_CLIENTS)],
+            "background_buses": [new() for _ in range(BACKGROUND_CLIENTS)]}

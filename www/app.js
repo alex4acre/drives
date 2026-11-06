@@ -5,7 +5,7 @@
 
 "use strict";
 
-const CHUNK = 25;              // parameters per read request (the table fills while they come)
+const CHUNK = 40;              // parameters per read request (the backend reads them in parallel; the table fills while they come)
 const PAGE = 100;              // rows per page in "All parameters" and long folders
 const LIVE_MAX = 50;           // read-only rows refreshed by "Live values"
 

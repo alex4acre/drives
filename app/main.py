@@ -30,8 +30,8 @@ def main():
     rt.at_stop(dl.close)
 
     from app.dlbus import attach
-    user_bus, background_bus = attach(dl)          # DRIVE Connect's nodes need readOutType (app/dlbus.py)
-    core = Core(data_dir, user_bus, log=rt.log, background_bus=background_bus)   # background reads never get a user token
+    # DRIVE Connect's nodes need readOutType, and parallel reads (app/dlbus.py); background reads never get a user token
+    core = Core(data_dir, log=rt.log, **attach(dl))
     rt.at_stop(core.stop)
     if dl.provider is not None:
         from app.framework.provider import NodeRegistry

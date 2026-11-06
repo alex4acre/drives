@@ -31,7 +31,8 @@
         "title": "Drive Engineering",
         "description": "Drive engineering in the browser via the DRIVE Connect app",
         "icon": "bosch-ic-automation",
-        "link": "/drive-engineering/?token=${bearertoken}"
+        "link": "/drive-engineering/?token=${bearertoken}",
+        "target": "embedded"
       }
     ]
   },
