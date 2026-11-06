@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.boschrexroth.com/ctrlx-automation/ctrlx-core/apps/package-manifest/package-manifest.v1.6.schema.json",
+  "version": "1.0.0",
+  "id": "drive-engineering",
+  "services": {
+    "proxyMapping": [
+      {
+        "name": "drive-engineering.web",
+        "url": "/drive-engineering",
+        "binding": "unix://{$SNAP_DATA}/package-run/drive-engineering/web.sock",
+        "restricted": [
+          "/drive-engineering/api"
+        ]
+      }
+    ]
+  },
+  "menus": {
+    "sidebar": [
+      {
+        "id": "drive-engineering",
+        "title": "Drive Engineering",
+        "icon": "bosch-ic-automation",
+        "link": "/drive-engineering/?token=${bearertoken}",
+        "target": "embedded",
+        "items": []
+      }
+    ],
+    "overview": [
+      {
+        "id": "drive-engineering",
+        "title": "Drive Engineering",
+        "description": "Drive engineering in the browser via the DRIVE Connect app",
+        "icon": "bosch-ic-automation",
+        "link": "/drive-engineering/?token=${bearertoken}"
+      }
+    ]
+  },
+  "commands": {
+    "activeConfiguration": {
+      "load": [
+        {
+          "id": "drive-engineering",
+          "subject": "Drive Engineering configuration",
+          "url": "/drive-engineering/api/v1/admin/cfg/load"
+        }
+      ],
+      "save": [
+        {
+          "id": "drive-engineering",
+          "subject": "Drive Engineering configuration",
+          "url": "/drive-engineering/api/v1/admin/cfg/save"
+        }
+      ]
+    }
+  },
+  "configuration": {
+    "appDirectories": [
+      {
+        "name": "drive-engineering",
+        "description": "Drive Engineering configuration",
+        "icon": "bosch-ic-automation",
+        "copyOnLoad": true,
+        "writeProtected": false
+      }
+    ],
+    "appPrivateFiles": [
+      "^drive-engineering/.*\\.tmp$"
+    ]
+  }
+}
