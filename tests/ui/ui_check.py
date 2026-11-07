@@ -172,6 +172,45 @@ try:
     layout(b, "master communication")
     b.shot("1g-mastercomm")
 
+    # 0.5.0 pages
+    def page(name):
+        b.js(f"document.querySelector('.tree .node[data-page=\"{name}\"] .label').click()")
+    status_on = "[...document.querySelectorAll('tr.de-st')].find(r => r.querySelector('th').textContent === '{}')?.querySelector('input').checked"
+    page("diagnostics")
+    b.check(b.until("$('page-title').textContent.startsWith('Diagnostics')"), "diagnostics opens")
+    b.check(b.until(status_on.format("In position")), "class 3: In position")
+    b.check(b.until("[...document.querySelectorAll('output.de-out')].some(o => o.textContent === 'None')"), "no class 1 errors")
+    layout(b, "diagnostics")
+    b.shot("1h-diagnostics")
+    b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Error memory').click()")
+    b.check(b.until("document.querySelectorAll('table.de-conn tbody tr').length === 3 && document.querySelector('table.de-conn tbody td.mono').textContent === 'F2028'"),
+            "error memory: 3 errors, newest first")
+    b.check(b.js("return document.querySelector('table.de-conn tbody tr td:last-child').textContent.endsWith(' h')"), "error memory: hours")
+    b.shot("1i-errormemory")
+    page("measuring systems")
+    b.check(b.until("$('page-title').textContent.startsWith('Measuring systems')"), "measuring systems opens")
+    b.check(b.until("[...document.querySelectorAll('output.de-out')].some(o => o.textContent === 'Rotary')"), "encoder 1 rotary")
+    b.check(b.until(status_on.format("Absolute evaluation")), "encoder 1 absolute possible")
+    layout(b, "measuring systems")
+    b.shot("1j-measuring")
+    page("drive control loops")
+    b.check(b.until("$('page-title').textContent.startsWith('Drive control loops')"), "control loops open")
+    KP = "[...document.querySelectorAll('table.de-t tr')].find(r => r.querySelector('th')?.title.includes('(S-0-0100)'))?.querySelector('input')"
+    b.check(b.until(f"{KP}?.value === '0.0450'"), "velocity Kp shown in a field")
+    b.check(b.until("[...document.querySelectorAll('table.de-conn td')].some(td => td.textContent === 'Notch with reduction')"), "filter cascade: notch filter 2")
+    layout(b, "velocity loop")
+    b.shot("1k-velocityloop")
+    b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Position loop').click()")
+    b.check(b.until("document.querySelector('#page-body meter')?.max === 100"), "following error meter up to the window (S-0-0159 = 100, real)")
+    layout(b, "position loop")
+    b.shot("1l-positionloop")
+    page("power supply")
+    b.check(b.until("$('page-title').textContent.startsWith('Power supply')"), "power supply opens")
+    b.check(b.until(status_on.format("Mains")), "mains OK")
+    b.check(b.js("return document.querySelectorAll('#page-body meter').length === 2"), "supply and braking resistor meters")
+    layout(b, "power supply")
+    b.shot("1m-power")
+
     # select the enabled XCS axis: status bar AF / OM, folders appear
     b.js(f"{axis(XCS)}.click()")
     b.check(b.until("$('st-state').textContent === 'AF' && $('st-om').classList.contains('on')"), "status bar: AF in OM")

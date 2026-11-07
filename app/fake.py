@@ -50,7 +50,7 @@ def binary(word: int) -> str:
     return "0b" + ".".join(b[i:i + 4] for i in range(0, 16, 4))
 
 
-# Made-up values for parameters the pages show but that were never read from the XCS2 (0.4.0). Real values replace
+# Made-up values for parameters the pages show but that were never read from the XCS2 (0.4.0, 0.5.0). Real values replace
 # them where DEVICE_PARAMS has the IDN. Format: idn -> (data, attribute, unit, name or None)
 GUESSED = {
     "S-0-0014.0.0": (binary(0b100), ATTR_BIN_RO, "--", None),                       # EtherCAT Op, no errors
@@ -91,6 +91,94 @@ GUESSED = {
     "P-0-0441.0.0": ("80.0", 0x41220000, "%", None),
     "P-0-4046.0.0": ("1.800", 0x73220000, "A", None),
     "P-0-0440.0.0": ("0.120", 0x73220000, "A", None),
+    # 0.5.0 pages: Diagnostics
+    "S-0-0011.0.0": (binary(0), ATTR_BIN_RO, "--", None),
+    "S-0-0012.0.0": (binary(0), ATTR_BIN_RO, "--", None),
+    "S-0-0013.0.0": (binary(0b0001_1000_0100_0001), ATTR_BIN_RO, "--", None),
+    "P-0-2051.0.0": ("905120.0", ATTR_SIGNED4_1_RO, "s", None),
+    "S-0-1305.0.1": ("2026-11-07T10:15:00", ATTR_TEXT_RO, "--", None),
+    "P-0-0192.0.0": ("0xF2028 0xF4009 0xE2061", 0x70540000, "--", None),
+    "P-0-0193.0.0": ("1101230 1088410 1003900", 0x70540000, "s", None),
+    # Measuring systems
+    "S-0-0277.0.0": (binary(0b0100_0000), 0x60010000, "--", None),        # rotary, absolute possible
+    "S-0-0115.0.0": (binary(0), 0x60010000, "--", None),
+    "S-0-0378.0.0": ("4096.0000", 0x74220000, "rev", None),
+    "S-0-0379.0.0": ("0.0000", 0x74220000, "rev", None),
+    "P-0-0121.0.0": ("1", 0x60120000, "--", None),
+    "P-0-0122.0.0": ("1", 0x60120000, "--", None),
+    "P-0-0124.0.0": ("1", 0x60120000, "--", None),
+    "P-0-0125.0.0": ("1", 0x60120000, "--", None),
+    "P-0-0123.0.0": ("10.0000", 0x64220000, "mm/rev", None),
+    "S-0-0278.0.0": ("2048.0000", 0x64220000, "rev", None),
+    "P-0-0019.0.0": ("0.0000", 0x04220000, "deg", None),
+    "S-0-0147.0.0": (binary(0b0000_0000_0010_0000), ATTR_BIN_RO, "--", None),
+    "P-0-0095.0.0": ("0.1000", 0x04220000, "deg", None),
+    "P-0-0096.0.0": ("0.1000", 0x04220000, "deg", None),
+    "S-0-0391.0.0": ("0.0000", 0x04220000, "deg", None),
+    "P-0-0391.0.0": ("0.0000", ATTR_SIGNED4_RO, "deg", None),
+    "P-0-0244.0.0": ("10.0000", 0x04220000, "deg", None),
+    "P-0-0243.0.0": ("1.2000", ATTR_SIGNED4_RO, "deg", None),
+    # Drive control loops (P-0-0048, S-0-0535, S-0-0347, S-0-0189, S-0-0386, P-0-0434 move in refresh())
+    "P-0-0048.0.0": ("0.0000", ATTR_SIGNED4_RO, "rpm", None),
+    "S-0-0535.0.0": ("0.0000", ATTR_SIGNED4_RO, "rpm", None),
+    "S-0-0347.0.0": ("0.0000", ATTR_SIGNED4_RO, "rpm", None),
+    "S-0-0189.0.0": ("0.0000", ATTR_SIGNED4_RO, "deg", None),
+    "P-0-0434.0.0": ("0.0000", ATTR_SIGNED4_RO, "deg", None),
+    "S-0-0386.0.0": ("0.0000", ATTR_SIGNED4_RO, "deg", None),
+    "S-0-0100.0.0": ("0.0450", 0x04220000, "Nm*s/rad", None),
+    "S-0-0101.0.0": ("6.0", 0x01220000, "ms", None),
+    "P-0-0004.0.0": ("250", 0x00120000, "us", None),
+    "P-0-1222.0.0": ("0.0", 0x01220000, "ms", None),
+    "S-0-0124.0.0": ("10.0000", 0x04220000, "rpm", None),
+    "P-0-0049.0.0": ("0.0", ATTR_SIGNED4_1_RO, "%", None),
+    "P-0-1126.0.0": ("0.0", 0x01220000, "%", None),
+    "P-0-0180.0.0": ("0.0", 0x01220000, "ms", None),
+    "P-0-0455.0.0": ("0.0", ATTR_SIGNED4_1_RO, "%", None),
+    "P-0-4010.0.0": ("0.000120", 0x06220000, "kg*m^2", None),
+    "P-0-0510.0.0": ("0.000034", 0x76220000, "kg*m^2", None),
+    "P-0-0474.0.0": ("1000", 0x00120000, "ms", None),
+    "P-0-0474.0.1": ("0", ATTR_RO, "ms", None),
+    "P-0-1120.0.0": ("1 4 0", 0x40540000, "--", None),
+    "P-0-1121.0.0": ("1500 0 0", 0x40540000, "Hz", None),
+    "P-0-1122.0.0": ("0 120 0", 0x40540000, "Hz", None),
+    "P-0-1123.0.0": ("0 850 0", 0x40540000, "Hz", None),
+    "P-0-1124.0.0": ("0 -20 0", 0x40540000, "dB", None),
+    "P-0-1125.0.0": ("0 0.5 0", 0x40540000, "--", None),
+    "S-0-0104.0.0": ("2.00", 0x02220000, "1000/min", None),
+    "S-0-0105.0.0": ("0.0", 0x01220000, "ms", None),
+    "P-0-0240.0.0": ("0.0", 0x01220000, "ms", None),
+    "P-0-0040.0.0": ("100.0", 0x01220000, "%", None),
+    "P-0-0454.0.0": ("0.0", ATTR_SIGNED4_1_RO, "rpm", None),
+    "S-0-0348.0.0": ("0.0", 0x01220000, "%", None),
+    "S-0-0159.0.0": ("10.0000", 0x04220000, "deg", None),
+    "P-0-0098.0.0": ("5.0000", 0x04220000, "deg", None),
+    "P-0-0098.0.1": ("0.0000", ATTR_SIGNED4_RO, "deg", None),
+    # Power supply (XCS: converter with its own mains connection)
+    "S-0-1720.0.2": (binary(0b0100_0000_1111_0000), ATTR_BIN_RO, "--", None),
+    "S-0-1702.0.17": ("401.2", ATTR_SIGNED4_1_RO, "V", None),
+    "S-0-1702.0.18": ("399.8", ATTR_SIGNED4_1_RO, "V", None),
+    "S-0-1702.0.19": ("400.5", ATTR_SIGNED4_1_RO, "V", None),
+    "S-0-1702.0.12": ("50.0", ATTR_SIGNED4_1_RO, "Hz", None),
+    "S-0-1702.0.3": ("0.4", ATTR_SIGNED4_1_RO, "A", None),
+    "S-0-1702.0.4": ("0.4", ATTR_SIGNED4_1_RO, "A", None),
+    "S-0-1702.0.5": ("0.4", ATTR_SIGNED4_1_RO, "A", None),
+    "S-0-1707.0.1": ("560.0", ATTR_SIGNED4_1_RO, "V", None),
+    "S-0-0381.0.0": ("0.1", ATTR_SIGNED4_1_RO, "A", None),
+    "P-0-0114.0.0": ("400", 0x40120000, "V", None),
+    "S-0-1732.0.1": ("135.0", ATTR_SIGNED4_1_RO, "uF", None),
+    "S-0-1710.0.2": ("6.0", ATTR_SIGNED4_1_RO, "%", None),
+    "S-0-1710.0.4": ("80.0", 0x41220000, "%", None),
+    "P-0-0844.0.0": ("2.0", ATTR_SIGNED4_1_RO, "%", None),
+    "P-0-0467.0.0": ("100.0", 0x71220000, "%", None),
+    "P-0-0469.0.0": ("80.0", 0x41220000, "%", None),
+    "S-0-1702.0.141": ("0.0", ATTR_SIGNED4_1_RO, "W", None),
+    "P-0-0833.0.0": ("820", ATTR_RO, "V", None),
+    "S-0-1702.0.140": ("12.5", ATTR_SIGNED4_1_RO, "kWh", None),
+    "S-0-1702.0.13": ("55.0", ATTR_SIGNED4_1_RO, "W", None),
+    "S-0-0382.0.0": ("52.0", ATTR_SIGNED4_1_RO, "W", None),
+    "S-0-0385.0.0": ("40.0", ATTR_SIGNED4_1_RO, "W", None),
+    "S-0-1702.0.14": ("0.8", ATTR_SIGNED4_1_RO, "kWh", None),
+    "S-0-1702.0.15": ("310.4", ATTR_SIGNED4_1_RO, "kWh", None),
 }
 
 
@@ -148,6 +236,12 @@ class FakeAxis:
             self.params["S-0-0051.0.0"]["data"] = f"{100 * math.sin(t / 3):.4f}"
             self.params["S-0-0040.0.0"]["data"] = f"{2000 * math.cos(t / 3):.4f}"
             self.params["S-0-0084.0.0"]["data"] = f"{25 * math.sin(t):.1f}"
+            v = 2000 * math.cos(t / 3)
+            for idn, text in (("P-0-0048.0.0", f"{v:.4f}"), ("S-0-0535.0.0", f"{v - 1.5 * math.sin(t):.4f}"),
+                              ("S-0-0347.0.0", f"{1.5 * math.sin(t):.4f}"), ("S-0-0189.0.0", f"{3 * math.sin(t / 2):.4f}"),
+                              ("P-0-0434.0.0", f"{100 * math.sin(t / 3):.4f}"), ("S-0-0386.0.0", f"{100 * math.sin(t / 3) - 0.02:.4f}")):
+                if idn in self.params:
+                    self.params[idn]["data"] = text
         now = time.monotonic()
         for idn, until in list(self.command_until.items()):
             p = self.params[idn]

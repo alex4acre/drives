@@ -441,8 +441,9 @@ function deStatus({ idn, bit, label, on, off, alarm, hint, live = true }) {
   return tr;
 }
 
-// a load or temperature as a meter. low/high are numbers or IDNs (thresholds the drive uses); max likewise
-function deMeter({ idn, label, max = 100, low, high, live = true, hint }) {
+// a load or temperature as a meter. low/high are numbers or IDNs (thresholds the drive uses); max likewise;
+// abs: show the magnitude of a signed value (following error, slip)
+function deMeter({ idn, label, max = 100, low, high, live = true, hint, abs }) {
   const num = (x) => (typeof x === "string" ? parseFloat((DE.vals[full(x)] || {}).value) : x);
   deUse([idn, ...[max, low, high].filter((x) => typeof x === "string")], false);
   deUse(idn, live);
@@ -471,7 +472,7 @@ function deMeter({ idn, label, max = 100, low, high, live = true, hint }) {
     if (Number.isFinite(mx) && mx > 0) m.max = mx;
     if (Number.isFinite(lo)) m.low = Math.min(lo, m.max);
     if (Number.isFinite(hi)) m.high = Math.min(hi, m.max);
-    m.value = Number.isFinite(v) ? Math.max(0, v) : 0;
+    m.value = Number.isFinite(v) ? Math.max(0, abs ? Math.abs(v) : v) : 0;   // abs: signed values (deviations)
     out.textContent = fieldValue(p);
     u.textContent = p.unit || "";
     const parts = [`${p.name || idn} (${idn.replace(/\.0\.0$/, "")})`];

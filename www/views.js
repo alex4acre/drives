@@ -118,6 +118,10 @@ function openDialog(id) {
   if (id === "scaling") return openScaling();
   if (id === "limits") return openLimits();
   if (id === "mastercomm") return openMasterComm();
+  if (id === "diagnostics") return openDiagnostics();
+  if (id === "measuring") return openMeasuring();
+  if (id === "loops") return openLoops();
+  if (id === "power") return openPower();
   return openOverview();
 }
 

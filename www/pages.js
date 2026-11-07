@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Drive Engineering pages built from the controls in de.js: Overview, Limits, Master communication.
+// Drive Engineering pages built from the controls in de.js: Overview, Limits, Master communication (more in
+// pages-drive.js).
 // Grouped like ctrlX DRIVE Engineering's dialogs (functions manual R911425358: Overview Fig. 125, Motion limit values
 // Fig. 76, Current limitation Fig. 258, EtherCAT §8.6), drawn as tables with native HTML status elements.
 // Bits from the parameter reference R911425449 Ed. 02:
@@ -87,12 +88,12 @@ function deviceTab() {
     return td;
   };
   const rows = [
-    ["XD01", "Mains connection", [{ idn: "S-0-1707.0.1", label: "DC bus (supply)", live: true }], ["Power supply", () => openLink("folder:Power supply")]],
-    ["XD02", "DC bus connection", [{ idn: "S-0-0380", label: "DC bus voltage", live: true }], ["Power supply", () => openLink("folder:Power supply")]],
+    ["XD01", "Mains connection", [{ idn: "S-0-1707.0.1", label: "DC bus (supply)", live: true }], ["Power supply", () => openPower()]],
+    ["XD02", "DC bus connection", [{ idn: "S-0-0380", label: "DC bus voltage", live: true }], ["Power supply", () => openPower()]],
     ["XD03", "Motor", [{ idn: "S-0-0141", label: "Type" }, { idn: "S-0-0111", label: "Rated current" }, { idn: "S-0-0383", label: "Temperature", live: true }],
       ["Current limitation", () => openLimits("current")]],
     ["XG20", "Motor encoder", [{ idn: "S-0-0051", label: "Position", live: true }, { idn: "S-0-0040", label: "Velocity", live: true }],
-      ["Encoder parameters", () => openLink("folder:Motor, drive mechanics, measuring systems")]],
+      ["Measuring systems", () => openMeasuring()]],
     ["XF21/22", "Master communication (EtherCAT)", [
       { idn: "S-0-0014", label: "State", live: true, fn: () => { const w = deWord("S-0-0014"); return w === null ? "–" : ECAT_STATE[w & 7] || "code " + (w & 7); } },
       { label: "EtherCAT address", text: ax.ethercat || "-" }, { label: "EoE IP", text: ax.ip || "-" }],

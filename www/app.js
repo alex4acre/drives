@@ -169,6 +169,10 @@ async function fillAxis(drv, ax, ul) {
     ["Scaling", "Dialog: units of position, velocity, acceleration, torque; gear and feed constant", () => openDialog("scaling")],
     ["Limits", "Motion limit values and current limitation", () => openDialog("limits")],
     ["Master communication", "EtherCAT state, timing, control and status word, process data", () => openDialog("mastercomm")],
+    ["Diagnostics", "Diagnosis, error, warning and message bits, operating hours, error memory", () => openDialog("diagnostics")],
+    ["Measuring systems", "Encoders: type, evaluation, gearbox, homed state, monitoring", () => openDialog("measuring")],
+    ["Drive control loops", "Velocity and position controller, feedforward, filters, following error", () => openDialog("loops")],
+    ["Power supply", "Mains, DC bus, braking resistor, power and energy", () => openDialog("power")],
   ]) {
     const n = node(label, { depth: 2, leaf: true, title, onclick: (_, row) => { selectAxis(drv, ax, row.closest("li").parentElement.previousElementSibling, true); markSelected(row); open(); } });
     n.firstChild.dataset.page = label.toLowerCase();
