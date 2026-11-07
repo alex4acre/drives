@@ -196,9 +196,9 @@ input { border-radius: 0; }
 
 /* --- dialog pages (de.js, pages.js): groups as tables, native status elements -------------------------- */
 .de-note { margin: 8px 0 0; padding: 6px 10px; background: var(--warn-bg); border-left: 4px solid #c98f00; font-size: 13px; }
-/* One layout for every page: a 2-column grid of equal boxes; every table has the same three columns
-   (label 45% | value 40% | unit 15%), every row is 30 px high and every value starts at the same left edge. */
-.de-grid { --row-h: 30px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px;
+/* One layout for every page: boxes across the full width, one per row (user 2026-11-07); every table has the same
+   three columns (label 35% | value 25% | unit 40%: unit text sits right after the value), every row is 30 px high and every value starts at the same left edge. */
+.de-grid { --row-h: 30px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px;
   align-items: stretch; font-size: 13px; }
 fieldset.gb { position: relative; margin: 0; padding: 4px 12px 10px; border: 1px solid var(--line); background: var(--card);
   min-width: 0; display: flex; flex-direction: column; }
@@ -207,15 +207,15 @@ fieldset.gb legend { padding: 0 6px; color: var(--text); font-size: 14px; font-w
 .gb-fold { height: auto; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
 .gb-fold::before { content: "▾"; display: inline-block; width: 14px; color: var(--muted); }
 .gb-fold:hover { color: var(--accent); }
-fieldset.gb.folded { align-self: start; padding-bottom: 0; }
+fieldset.gb.folded { align-self: start; padding-bottom: 0; min-height: 34px; cursor: pointer; }
 fieldset.gb.folded > :not(legend) { display: none; }
 fieldset.gb.folded .gb-fold::before { content: "▸"; }
 .gb-link { margin-left: 8px; font-size: 13px; font-weight: 400; }
 .gb-note { margin: auto 0 0; padding-top: 8px; color: var(--muted); font-size: 12px; }
 table.de-t { width: 100%; border-collapse: collapse; table-layout: fixed; }
-table.de-t col.c-l { width: 45%; }
-table.de-t col.c-v { width: 40%; }
-table.de-t col.c-u { width: 15%; }
+table.de-t col.c-l { width: 35%; }
+table.de-t col.c-v { width: 25%; }
+table.de-t col.c-u { width: 40%; }
 table.de-t th, table.de-t td { height: var(--row-h); padding: 2px 0; vertical-align: middle; line-height: 18px; }
 table.de-t th { text-align: left; font-weight: 400; color: var(--text); padding-right: 10px; }
 table.de-t tr + tr > * { border-top: 1px solid var(--row); }

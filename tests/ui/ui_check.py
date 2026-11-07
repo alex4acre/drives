@@ -109,6 +109,8 @@ try:
             "meters and EtherCAT state at XF21/22")
     b.check(b.until("$('page-body').textContent.includes('172.31.254.1')"), "EoE IP at the bus connector")
     layout(b, "device tab")
+    b.check(b.js("const gs = [...document.querySelectorAll('#page-body .de-grid > fieldset.gb')]; const w = document.querySelector('#page-body .de-grid').getBoundingClientRect().width; return gs.every(g => Math.abs(g.getBoundingClientRect().width - w) < 2)"),
+            "boxes span the page width")
     b.shot("1b-device")
     b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Axis').click()")
     POS = "[...document.querySelectorAll('table.de-t tr')].find(r => r.querySelector('th')?.textContent === 'Position' && r.querySelector('output.live'))"
@@ -261,6 +263,10 @@ try:
     b.js(f"{axis(XCS)}.click()")
     b.check(b.until("$('st-state').textContent === 'AF' && $('st-om').classList.contains('on')"), "status bar: AF in OM")
     b.check(b.until("$('st-diag').textContent.includes('A0101')"), "diagnosis A0101 shown")
+    # 0.5.3: parameter lists sit under one "Parameters" node per axis
+    b.check(b.until("[...document.querySelectorAll('.tree .label')].some(e => e.textContent === 'Parameters') && ![...document.querySelectorAll('.tree .label')].some(e => e.textContent === 'All parameters')"),
+            "Parameters node, folders inside it")
+    b.js(f"[...{axis(XCS)}.parentElement.querySelectorAll('.label')].find(e => e.textContent === 'Parameters').click()")
     b.check(b.until("[...document.querySelectorAll('.tree .label')].some(e => e.textContent === 'All parameters')"),
             "axis folders listed")
     # open Motor, drive mechanics... > first section

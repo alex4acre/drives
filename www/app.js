@@ -179,8 +179,16 @@ async function fillAxis(drv, ax, ul) {
     n.firstChild.classList.add("page-node");
     ul.appendChild(n);
   }
+  // "Parameters": the parameter lists (all parameters and the manual's folders) under the structured pages
+  ul.appendChild(node("Parameters", {
+    depth: 2, count: idns.length, title: "Parameter lists: all parameters of this axis and the folders of the functions manual",
+    fill: (pul) => fillParameters(pul, idns, have),
+  }));
+}
+
+function fillParameters(ul, idns, have) {
   const all = node("All parameters", {
-    depth: 2, leaf: true, count: idns.length, title: "Every parameter the drive has, in IDN order",
+    depth: 3, leaf: true, count: idns.length, title: "Every parameter the drive has, in IDN order",
     onclick: (_, row) => openView(row, { kind: "all", title: "All parameters", idns: idns.slice() }),
   });
   ul.appendChild(all);
@@ -190,11 +198,11 @@ async function fillAxis(drv, ax, ul) {
     if (!sections.length) continue;
     const total = new Set(sections.flatMap((c) => c.idns)).size;
     ul.appendChild(node(f.title, {
-      depth: 2, count: total, title: `${f.title}: ${total} parameters of this axis`,
+      depth: 3, count: total, title: `${f.title}: ${total} parameters of this axis`,
       fill: (sub) => {
         for (const c of sections) {
           sub.appendChild(node(c.title, {
-            depth: 3, leaf: true, count: c.idns.length,
+            depth: 4, leaf: true, count: c.idns.length,
             title: `${c.title} (manual chapter ${c.section})`,
             onclick: (_, row) => openView(row, { kind: "folder", title: `${f.title} › ${c.title}`, idns: c.idns }),
           }));

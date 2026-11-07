@@ -236,6 +236,7 @@ function gb(title, ...children) {
   };
   lg.appendChild(fold);
   f.appendChild(lg);
+  f.addEventListener("click", (ev) => { if (ev.target === f && f.classList.contains("folded")) fold.click(); });   // the whole folded bar opens it
   if (opts.link) {
     const [text, fn, hint] = opts.link;
     const a = el("button", "linkbtn gb-link", text + " ›");
