@@ -43,6 +43,27 @@ def enter(b, selector):
          selector)
 
 
+# one layout on every page: equal box widths, equal heights per grid row, value columns at the same x, 30 px rows
+LAYOUT = """
+const gs = [...document.querySelectorAll('#page-body .de-grid > fieldset.gb:not(.wide)')];
+const bad = [];
+if (new Set(gs.map(g => Math.round(g.getBoundingClientRect().width))).size > 1) bad.push('box widths differ');
+const rows = {};
+gs.forEach(g => { const r = g.getBoundingClientRect(); (rows[Math.round(r.top)] ??= []).push(Math.round(r.height)); });
+if (Object.values(rows).some(h => new Set(h).size > 1)) bad.push('box heights differ in a row');
+const xs = new Set([...document.querySelectorAll('#page-body table.de-t td.de-v')].map(td =>
+  Math.round(td.getBoundingClientRect().left - td.closest('fieldset').getBoundingClientRect().left)));
+if (xs.size > 1) bad.push('value columns at x ' + [...xs].join('/'));
+if ([...document.querySelectorAll('#page-body table.de-t tr')].some(r => r.offsetHeight && r.offsetHeight < 29)) bad.push('row under 30 px');
+return bad.join(', ');
+"""
+
+
+def layout(b, name):
+    problems = b.js(LAYOUT)
+    b.check(problems == "", f"{name}: consistent layout" + (f" ({problems})" if problems else ""))
+
+
 b = Browser(screenshots=sys.argv[1] if len(sys.argv) > 1 else None, width=1400, height=860)
 try:
     b.open(URL + "?token=dev")
@@ -72,6 +93,7 @@ try:
     b.check(b.until("document.querySelector('#page-body meter') && [...document.querySelectorAll('table.de-conn td')].some(td => td.textContent.includes('Operational'))"),
             "meters and EtherCAT state at XF21/22")
     b.check(b.until("$('page-body').textContent.includes('172.31.254.1')"), "EoE IP at the bus connector")
+    layout(b, "device tab")
     b.shot("1b-device")
     b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Axis').click()")
     POS = "[...document.querySelectorAll('table.de-t tr')].find(r => r.querySelector('th')?.textContent === 'Position' && r.querySelector('output.live'))"
@@ -81,6 +103,7 @@ try:
     b.check(b.js(f"return {POS}.querySelector('output').textContent") != pos, "live position changes")
     b.check(b.until("[...document.querySelectorAll('output.de-out')].some(o => o.textContent.startsWith('In operation, torque on'))"),
             "axis state decoded from P-0-0115")
+    layout(b, "axis tab")
     b.shot("1c-axis")
     # Scaling dialog in DRIVE Engineering's layout: values of the XCS2 on the X3 (rotary, deg, absolute, motor shaft, rpm, %)
     b.js("[...document.querySelectorAll('.tree .label')].find(e => e.textContent === 'Scaling').click()")
@@ -91,6 +114,7 @@ try:
     b.check(b.js("return " + radio("Position data format", "Modulo") + ".disabled && !$('page-body').querySelector('.de-note').hidden"),
             "locked in OM, with the CM note")
     b.check(b.js("return [...document.querySelectorAll('.de-box')].some(x => x.value === '36000.0000')"), "max. travel range 36000")
+    layout(b, "scaling")
     b.shot("1d-scaling")
     b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Scaling extended').click()")
     b.check(b.until(radio("Velocity scaling", "Preferred scaling") + "?.checked"), "extended tab: velocity preferred scaling")
@@ -99,6 +123,7 @@ try:
     b.check(b.js("return [...document.querySelectorAll('fieldset.gb')].find(f => f.querySelector('legend').textContent === 'Velocity scaling').querySelector('select').selectedOptions[0].textContent === 'rpm'"),
             "velocity unit rpm")
     b.check(b.js("return [...document.querySelectorAll('.de-out')].some(x => x.textContent === '0.0001')"), "position resolution 0.0001")
+    layout(b, "extended scaling")
     b.shot("1d2-scaling-ext")
     # XMD axis 1 is in PM: unlocked; Modulo sets bit 7 of S-0-0076 only
     b.js(f"{axis(XMD1)}.click()")
@@ -128,20 +153,23 @@ try:
     enter(b, "#vmax")
     b.check(b.until("$('banner').classList.contains('ok') && $('banner').textContent.startsWith('S-0-0091.0.0 written: 2000')"),
             "limit written from the dialog")
+    layout(b, "limits")
     b.shot("1e-limits")
     b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Current limitation').click()")
     b.check(b.until("document.querySelectorAll('#page-body meter').length >= 3 && [...document.querySelectorAll('#page-body meter')].every(m => m.value > 0)"),
             "current limitation: meters with values")
     b.check(b.js("return [...document.querySelectorAll('fieldset.gb legend')].some(l => l.textContent === 'Current limitation active by')"),
             "current limitation: status group")
+    layout(b, "current limitation")
     b.shot("1f-current")
     b.js("[...document.querySelectorAll('.tree .label')].find(e => e.textContent === 'Master communication').click()")
     b.check(b.until("$('page-title').textContent.startsWith('Master communication')"), "master communication opens")
     b.check(b.until("[...document.querySelectorAll('output.de-out')].some(o => o.textContent === 'Operational (A0007)')"), "EtherCAT state Op")
-    b.check(b.until("[...document.querySelectorAll('table.de-list td')].some(td => td.textContent === 'S-0-0047')"), "MDT list shows S-0-0047")
+    b.check(b.until("[...document.querySelectorAll('table.de-t th.mono')].some(th => th.textContent === 'S-0-0047')"), "MDT list shows S-0-0047")
     b.check(b.until("[...document.querySelectorAll('tr.de-st')].find(r => r.querySelector('th').textContent === 'Drive On')?.querySelector('input').checked"),
             "control word: Drive On")
     b.check(b.js("return !document.querySelector('tr.de-st.alarm')"), "no communication error shown")
+    layout(b, "master communication")
     b.shot("1g-mastercomm")
 
     # select the enabled XCS axis: status bar AF / OM, folders appear

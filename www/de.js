@@ -187,8 +187,10 @@ function gb(title, ...children) {
     if (c.tagName === "TR") {
       if (!tbody) {
         const t = el("table", "de-t");
+        const cols = el("colgroup");
+        for (const c of ["c-l", "c-v", "c-u"]) cols.appendChild(el("col", c));
         tbody = el("tbody");
-        t.appendChild(tbody);
+        t.append(cols, tbody);
         f.appendChild(t);
       }
       tbody.appendChild(c);
@@ -278,6 +280,13 @@ function deCheck({ idns, bit, label, hint }) {
   return lab;
 }
 
+// no unit: the value cell takes the unit column too (same left edge, more room for long text)
+function deFitUnit(td, u) {
+  const none = !u.textContent;
+  u.hidden = none;
+  td.colSpan = none ? 2 : 1;
+}
+
 // label | value box | unit (Enter writes). readonly / enabled() decide whether it can be edited; live = read-only,
 // refreshed with the page's live values
 function deValue({ idn, label, unit, readonly, enabled, prefix, hint, live }) {
@@ -287,10 +296,10 @@ function deValue({ idn, label, unit, readonly, enabled, prefix, hint, live }) {
   const tr = el("tr");
   const th = el("th", "", label);
   th.scope = "row";
+  if (prefix) th.append(" ", el("span", "de-pm", prefix));   // "±": part of the label, so all values line up
   const td = el("td", "de-v");
   const box = fixed ? el("output", "de-out" + (live ? " live" : "")) : el("input", "de-box");
-  if (prefix) td.append(el("span", "de-pm", prefix), box);
-  else td.append(box);
+  td.append(box);
   const u = el("td", "de-unit");
   tr.append(th, td, u);
   if (!fixed) {
@@ -315,6 +324,7 @@ function deValue({ idn, label, unit, readonly, enabled, prefix, hint, live }) {
   DE.controls.push({ update() {
     const p = DE.vals[idn];
     u.textContent = unit !== undefined ? (typeof unit === "function" ? unit() : unit) : (p && p.unit) || "";
+    if (fixed) deFitUnit(td, u);   // input boxes keep one width
     th.title = `${(p && p.name) || S.catalog.names[idn] || ""} (${idn.replace(/\.0\.0$/, "")})`;
     if (!p) return;
     if (fixed) {
@@ -366,7 +376,15 @@ function deSelect({ idns, mask, options, label, hint }) {
     sel.disabled = deLocked(idns) || opts.length < 2;
     sel.title = deLockTitle(idns) || hint || `Sets ${idns.join(", ")}`;
   } });
-  return tRow(label || "Unit", sel, hint);
+  // value column only (same width as an input box); unit column empty
+  const tr = el("tr");
+  const th = el("th", "", label || "Unit");
+  th.scope = "row";
+  const td = el("td", "de-v");
+  td.appendChild(sel);
+  tr.append(th, td, el("td", "de-unit"));
+  if (hint) tr.title = hint;
+  return tr;
 }
 
 // a computed or decoded read-only value: fn() gives the text (or [text, cls]); idns are what it is made from
@@ -390,6 +408,7 @@ function deOut({ label, idns = [], fn, hint, live, unit }) {
     out.textContent = text ?? "–";
     out.className = "de-out" + (live ? " live" : "") + (cls ? " " + cls : "");
     u.textContent = typeof unit === "function" ? unit() : unit || "";
+    deFitUnit(td, u);
   } });
   return tr;
 }
@@ -463,30 +482,52 @@ function deMeter({ idn, label, max = 100, low, high, live = true, hint }) {
   return tr;
 }
 
-// an IDN list (e.g. the MDT/AT configuration) as a small table of IDN and name
+// an IDN list (e.g. the MDT/AT configuration): a sub-heading row, then one row per IDN (IDN | name), so the
+// list keeps the same row height and columns as the rest of the table
 function deIdnList({ idn, label, hint }) {
   deUse(idn);
   const tr = el("tr");
-  const th = el("th", "", label);
-  th.scope = "row";
-  const td = el("td");
-  td.colSpan = 2;
-  tr.append(th, td);
+  const th = el("th", "de-sub", label);
+  th.colSpan = 3;
+  th.scope = "rowgroup";
+  tr.appendChild(th);
   tr.title = (hint ? hint + "\n" : "") + idn;
+  let rows = [];
+  const put = (list) => {
+    for (const r of rows) r.remove();
+    rows = list;
+    tr.after(...rows);
+  };
+  const textRow = (text) => {
+    const r = el("tr");
+    const td = el("td");
+    td.colSpan = 3;
+    td.appendChild(el("output", "de-out", text));
+    r.appendChild(td);
+    return r;
+  };
+  let shown = null;
   DE.controls.push({ update() {
     const p = DE.vals[full(idn)];
-    if (!p) { td.textContent = "…"; return; }
-    if (p.error) { td.textContent = "not readable"; return; }
+    const key = !p ? "…" : p.error ? "!" + p.error : String(p.value || "");
+    if (key === shown || !tr.parentNode) return;
+    shown = key;
+    if (!p) return put([textRow("…")]);
+    if (p.error) return put([textRow("not readable")]);
     const ids = String(p.value || "").match(/[SP]-\d-\d{4}(\.\d+\.\d+)?/g) || [];
-    if (!ids.length) { td.textContent = String(p.value || "").trim() || "(empty)"; return; }
-    const t = el("table", "de-list");
-    for (const i of ids) {
+    if (!ids.length) return put([textRow(String(p.value || "").trim() || "(empty)")]);
+    put(ids.map((i) => {
       const r = el("tr");
-      const name = S.catalog.names[full(i)] || "";
-      r.append(el("td", "mono", i.replace(/\.0\.0$/, "")), el("td", "", name));
-      t.appendChild(r);
-    }
-    td.replaceChildren(t);
+      const id = i.replace(/\.0\.0$/, "");
+      const c = el("th", "mono", id);
+      c.scope = "row";
+      const td = el("td");
+      td.colSpan = 2;
+      td.appendChild(el("output", "de-out", S.catalog.names[full(i)] || ""));
+      r.append(c, td);
+      r.title = `${id} is in the ${label}`;
+      return r;
+    }));
   } });
   return tr;
 }

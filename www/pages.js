@@ -124,7 +124,7 @@ function deviceTab() {
     deText("Interface", drv.interface || "-", "Interface DRIVE Connect reaches the drive on"),
     deText("Protocol", drv.commProtocol || drv.driver || "-", "From DRIVE Connect"),
     deText("MAC", ax.mac || "-", "From DRIVE Connect"));
-  return deGrid(plate, thermal, dc, connGroup);
+  return deGrid(connGroup, plate, dc, thermal);   // connectors full width on top, then pairs
 }
 
 function axisTab() {
@@ -175,7 +175,7 @@ function openLimits(tab) {
   if (!S.sel) return;
   limitsTab = tab || limitsTab;
   const body = dePage("limits", "Limits",
-    "White fields take a new value with Enter; grey ones are read-only or write-protected in the current mode. Blue values are what the drive applies now (updated live).",
+    "Values in a field take a new value with Enter (Esc undoes); plain values are read-only or write-protected in the current mode. Blue values are what the drive applies now (updated live).",
     [["motion", "Motion limit values", "Position, travel range switches, velocity, acceleration and torque limits"],
       ["current", "Current limitation", "Motor and drive currents, temperatures and loads; what limits the current now"]],
     limitsTab, openLimits);
@@ -187,14 +187,14 @@ function motionLimits() {
   const posOn = () => bitOf("S-0-0055", 16);
   return deGrid(
     gb("Position limit values",
-      tRow("Monitoring", deCheck({ idns: ["S-0-0055"], bit: 16, label: "Position limit value monitoring active", hint: "Bit 4 of S-0-0055" })),
+      tRow("Monitoring", deCheck({ idns: ["S-0-0055"], bit: 16, label: "Active", hint: "Position limit value monitoring (bit 4 of S-0-0055)" })),
       deValue({ idn: "S-0-0051", label: "Actual position", live: true }),
       deValue({ idn: "S-0-0049", label: "Positive position limit", enabled: posOn, hint: "used when the monitoring is active" }),
       deStatus({ idn: "S-0-0478", bit: 1, label: "Positive limit", on: "Exceeded", off: "Not exceeded", alarm: true }),
       deValue({ idn: "S-0-0050", label: "Negative position limit", enabled: posOn, hint: "used when the monitoring is active" }),
       deStatus({ idn: "S-0-0478", bit: 2, label: "Negative limit", on: "Exceeded", off: "Not exceeded", alarm: true })),
     gb("Travel range limit switches",
-      tRow("Monitoring", deCheck({ idns: ["S-0-0532"], bit: 2, label: "Travel range limit switches active", hint: "Bit 1 of S-0-0532; the inputs must be assigned in P-0-0300/P-0-0301" })),
+      tRow("Monitoring", deCheck({ idns: ["S-0-0532"], bit: 2, label: "Active", hint: "Travel range limit switches (bit 1 of S-0-0532; the inputs must be assigned in P-0-0300/P-0-0301)" })),
       tRow("Switch type", deRadios({ idns: ["S-0-0532"], mask: 1,
         options: [{ label: "N/O (24 V = exceeded)", bits: 0 }, { label: "N/C (0 V = exceeded)", bits: 1 }], hint: "Bit 0 of S-0-0532" })),
       tRow("Reaction", deRadios({ idns: ["S-0-0532"], mask: 4,
@@ -318,12 +318,12 @@ function openMasterComm() {
       deStatus({ idn: "S-0-0135", bit: 8, label: "Command values", on: "Drive follows them", off: "Drive ignores them" }),
       deOut({ label: "Actual operation mode", idns: ["S-0-0135"], live: true, hint: "Bits 10-8 of S-0-0135",
         fn: () => opMode(deWord("S-0-0135"), "sw") })),
+    gb("Communication error bits", { wide: false }, ...errs),
     gb("Process data",
       deIdnList({ idn: "S-0-0024", label: "MDT (master → drive)", hint: "Configuration list of the MDT" }),
       deIdnList({ idn: "S-0-0016", label: "AT (drive → master)", hint: "Configuration list of the AT" }),
       deValue({ idn: "S-0-0186", label: "Max. MDT data length", readonly: true }),
       deValue({ idn: "S-0-0185", label: "Max. AT data length", readonly: true })),
-    gb("Communication error bits", { wide: false }, ...errs),
   ));
   deFinish(body, "Master communication");
 }
