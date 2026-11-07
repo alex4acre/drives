@@ -22,8 +22,8 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
       <input id="search" type="search" placeholder="Search IDN, name, value" autocomplete="off">
     </label>
-    <span class="modes" title="Drive mode (S-0-0424): CM configuration, PM parameterization, OM operating mode">
-      <span id="st-cm" class="mode">CM</span><span id="st-pm" class="mode">PM</span><span id="st-om" class="mode">OM</span>
+    <span class="modes" role="group" aria-label="Drive mode (S-0-0424)">
+      <button id="st-cm" class="mode" data-mode="CM" title="Configuration mode (CM): click to switch (command C0400, S-0-0420)">CM</button><button id="st-pm" class="mode" data-mode="PM" title="Parameterization mode (PM): click to switch (command C1100, P-0-0504)">PM</button><button id="st-om" class="mode" data-mode="OM" title="Operating mode (OM): click to switch (command C0200, S-0-0422)">OM</button>
     </span>
     <button id="clear-error" class="icon-btn danger-outline" title="Clear error: runs command C0500 (S-0-0099) on this axis">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 0 1 6.32 12.9L7.1 5.68A7.96 7.96 0 0 1 12 4zm0 16a8 8 0 0 1-6.32-12.9L16.9 18.32A7.96 7.96 0 0 1 12 20z"/></svg>

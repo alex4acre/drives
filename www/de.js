@@ -21,19 +21,45 @@
 "use strict";
 
 // vals: the page's last read values; controls: each has update(); idns: every parameter the page shows
-const DE = { vals: {}, controls: [], idns: new Set() };
+// groups: [{ f, idns, live, read }] = each box's parameters; pend/pendLive = used since the last box was made
+// (rows are built before their gb(), so they belong to the next box); always = used outside any box
+const DE = { vals: {}, controls: [], idns: new Set(), page: "", groups: [], pend: new Set(), pendLive: new Set(),
+  always: [], alwaysLive: [] };
 
 function deReset() {
   DE.vals = {};
   DE.controls = [];
   DE.idns = new Set();
+  DE.groups = [];
+  DE.pend = new Set();
+  DE.pendLive = new Set();
+  DE.always = [];
+  DE.alwaysLive = [];
 }
 
+// a page uses these parameters (live: refresh them while their box is open)
 function deUse(idns, live) {
   for (const i of [].concat(idns)) {
     DE.idns.add(full(i));
-    if (live && !P.live.includes(full(i))) P.live.push(full(i));
+    DE.pend.add(full(i));
+    if (live) DE.pendLive.add(full(i));
   }
+}
+
+// live polling = the live values of open boxes (and those outside any box)
+function deLive() {
+  const live = new Set(DE.alwaysLive);
+  for (const g of DE.groups) if (!g.f.classList.contains("folded")) g.live.forEach((i) => live.add(i));
+  P.live = [...live];
+}
+
+// a box was opened: read its parameters the first time, start its live values
+function deOpenGroup(g) {
+  if (!g.read) {
+    g.read = true;
+    if (g.idns.length) fillPage(g.idns);
+  }
+  deLive();
 }
 
 function deWord(idn) {
@@ -122,6 +148,7 @@ function deListen(idns) {
 function dePage(page, title, hint, tabs, current, onTab) {
   resetPage();
   deReset();
+  DE.page = page + (current ? "/" + current : "");      // for remembered folded groups
   showPanel("page-view");
   markPage(page);
   pageHead(title + " – " + S.sel.label, hint);
@@ -146,6 +173,8 @@ function dePage(page, title, hint, tabs, current, onTab) {
 // finish a page: "show as list" link, then read every parameter the page uses
 function deFinish(body, listTitle) {
   const idns = [...DE.idns];
+  DE.always = [...DE.pend];                 // used outside any box: always read
+  DE.alwaysLive = [...DE.pendLive];
   if (listTitle) {
     const all = el("button", "linkbtn", "Show these parameters as a list ›");
     all.title = "The same parameters in the parameter table (all columns, min/max)";
@@ -154,7 +183,15 @@ function deFinish(body, listTitle) {
   }
   deListen(idns);
   deUpdate();
-  fillPage(idns);
+  // read only what is shown: open boxes and values outside boxes; folded boxes read when they are opened
+  const now = new Set(DE.always);
+  for (const g of DE.groups) {
+    if (g.f.classList.contains("folded")) continue;
+    g.read = true;
+    g.idns.forEach((i) => now.add(i));
+  }
+  if (now.size) fillPage([...now]);
+  deLive();
 }
 
 // a grid of groups (cards side by side, wrapping on narrow screens)
@@ -172,7 +209,32 @@ function gb(title, ...children) {
   let opts = {};
   if (children.length && children[0] && !(children[0] instanceof Node)) opts = children.shift();
   const f = el("fieldset", "gb" + (opts.wide ? " wide" : ""));
-  const lg = el("legend", "", title);
+  const lg = el("legend");
+  // the box's parameters: everything used since the previous box
+  const g = { f, idns: [...DE.pend], live: [...DE.pendLive], read: false };
+  DE.pend = new Set();
+  DE.pendLive = new Set();
+  DE.groups.push(g);
+  // the title folds the group. Boxes start folded (a folded box reads nothing: fewer parameter reads over EoE,
+  // user 2026-11-07); a box the user opened stays open on this page ("0" in this browser's storage)
+  const fold = el("button", "gb-fold", title);
+  const foldKey = `de-fold:${DE.page}:${title}`;
+  const setFolded = (on) => {
+    f.classList.toggle("folded", on);
+    fold.setAttribute("aria-expanded", String(!on));
+    fold.title = on ? `Show “${title}”` : `Fold “${title}” to its title`;
+  };
+  let folded = true;
+  try { folded = localStorage.getItem(foldKey) !== "0"; } catch (e) { /* no storage: start folded */ }
+  setFolded(folded);
+  fold.onclick = () => {
+    const on = !f.classList.contains("folded");
+    setFolded(on);
+    try { localStorage.setItem(foldKey, on ? "1" : "0"); } catch (e) { /* ignore */ }
+    if (on) deLive();
+    else deOpenGroup(g);
+  };
+  lg.appendChild(fold);
   f.appendChild(lg);
   if (opts.link) {
     const [text, fn, hint] = opts.link;
@@ -413,30 +475,35 @@ function deOut({ label, idns = [], fn, hint, live, unit }) {
   return tr;
 }
 
-// a status bit: disabled check box + text; alarm = the set bit is a fault (shown red)
-function deStatus({ idn, bit, label, on, off, alarm, hint, live = true }) {
+// a status bit: lamp + text. Set bit = green lamp, or red (alarm: a fault) / amber (warn: a warning); grey when
+// not set, hollow when not readable. Read-only: setting bits use deCheck (a check box) instead.
+const LAMP_TEXT = { on: "on", bad: "on (fault)", warn: "on (warning)", off: "off", na: "not readable" };
+
+function deStatus({ idn, bit, label, on, off, alarm, warn, hint, live = true }) {
   deUse(idn, live);
   const tr = el("tr", "de-st");
   const th = el("th", "", label);
   th.scope = "row";
   const td = el("td");
   td.colSpan = 2;
-  const lab = el("label", "de-radio");
-  const box = el("input");
-  box.type = "checkbox";
-  box.disabled = true;
+  const wrap = el("span", "de-lampt");
+  const lamp = el("span", "de-lamp na");
+  lamp.setAttribute("role", "img");
   const text = el("output", "de-out");
-  lab.append(box, text);
-  td.appendChild(lab);
+  wrap.append(lamp, text);
+  td.appendChild(wrap);
   tr.append(th, td);
   tr.title = `${hint ? hint + "\n" : ""}Bit ${Math.log2(bit)} of ${idn}` + (live ? " (updated live)" : "");
   DE.controls.push({ update() {
     const p = DE.vals[full(idn)];
     const v = deBit(idn, bit);
-    box.checked = !!v;
-    box.indeterminate = v === null;
+    const state = v === null ? "na" : v ? (alarm ? "bad" : warn ? "warn" : "on") : "off";
+    lamp.className = "de-lamp " + state;
+    lamp.dataset.state = state;
+    lamp.setAttribute("aria-label", LAMP_TEXT[state]);
     text.textContent = !p ? "…" : v === null ? "not readable" : v ? on || "yes" : off || "no";
     tr.classList.toggle("alarm", !!(alarm && v));
+    tr.classList.toggle("warning", !!(warn && v));
   } });
   return tr;
 }

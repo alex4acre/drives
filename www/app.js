@@ -284,7 +284,7 @@ function showStatus(st) {
     state.className = "state";
     diag.textContent = "";
     diag.className = "diag";
-    ["cm", "pm", "om"].forEach((m) => $("st-" + m).classList.remove("on"));
+    showModes(null);
     return;
   }
   state.textContent = st.state;
@@ -301,7 +301,7 @@ function showStatus(st) {
     diag.appendChild(document.createTextNode(st.diagnosis.text || ""));
   }
   diag.title = "Current diagnosis (S-0-0095): " + diag.textContent;
-  ["cm", "pm", "om"].forEach((m) => $("st-" + m).classList.toggle("on", st.mode === m.toUpperCase()));
+  showModes(st);
   $("clear-error").disabled = !st.online;
   updateLocks();
   if (typeof deUpdate === "function" && !$("page-view").hidden) deUpdate();   // locks follow the drive's mode
@@ -348,6 +348,52 @@ async function pollDots() {
     }
   }
 }
+
+// --- drive mode buttons (CM / PM / OM): one click runs the mode command, no confirm (user's choice 2026-11-07) ---
+
+const MODE_CMD = { CM: ["S-0-0420.0.0", "C0400", "configuration mode"], PM: ["P-0-0504.0.0", "C1100", "parameterization mode"],
+  OM: ["S-0-0422.0.0", "C0200", "operating mode"] };
+let modeBusy = null;
+
+function showModes(st) {
+  for (const m of Object.keys(MODE_CMD)) {
+    const b = $("st-" + m.toLowerCase());
+    const [idn, cmd, text] = MODE_CMD[m];
+    const current = !!st && st.mode === m;
+    const enabled = !!st && st.online && (st.state === "AF" || st.state === "AH");
+    b.classList.toggle("on", current);
+    b.classList.toggle("busy", modeBusy === m);
+    b.setAttribute("aria-pressed", String(current));
+    b.disabled = !st || !st.online || current || !!modeBusy || enabled;
+    b.title = current ? `The drive is in ${text} (${m})`
+      : !st || !st.online ? `Switch to ${text}: no axis selected or not readable`
+        : modeBusy ? `Switching to ${modeBusy}…`
+          : enabled ? `Switch to ${text}: not while the drive is enabled (${st.state}); switch drive enable off first`
+            : `Switch to ${text} (${m}): runs command ${cmd} (${idn.replace(/\.0\.0$/, "")}) at once`;
+  }
+}
+
+document.querySelectorAll(".modes .mode").forEach((b) => {
+  b.onclick = async () => {
+    if (!S.sel || modeBusy) return;
+    const m = b.dataset.mode;
+    const [idn, cmd, text] = MODE_CMD[m];
+    modeBusy = m;
+    showModes(S.status[key(S.sel.drive, S.sel.sub)]);
+    try {
+      const r = await api("POST", axisUrl(S.sel.drive, S.sel.sub) + "/commands/" + encodeURIComponent(idn));
+      const d = r.diagnosis || {};
+      if (r.result === "done") banner(`Switched to ${text} (${cmd} done): ${d.number || ""} ${d.text || ""}`.trim(), true);
+      else banner(`Switch to ${m} (${cmd}): ${r.result} – ${d.number || ""} ${d.text || ""}`.trim());
+    } catch (e) {
+      banner(`Switch to ${m} (${cmd}): ${e.message}`);
+    } finally {
+      modeBusy = null;
+      await pollStatus();
+      showModes(S.status[key(S.sel.drive, S.sel.sub)]);
+    }
+  };
+});
 
 $("clear-error").onclick = async () => {
   if (!S.sel) return;

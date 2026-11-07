@@ -8,10 +8,40 @@ The baseline client (app/framework/bus.py, ctrlx-baseline 1.0.0) only looks for 
 with "read type : DL_INVALID_ADDRESS". This subclass falls back to readOutType, and caches the references per
 address (every FlatBuffers read asks for them, and the parameter reads are many).
 
+It also turns result codes the Python library doesn't know into a BusError: DRIVE Connect answered a power
+supply parameter on the XCS2 with 0x90030001 (2026-11-07), and ctrlxdatalayer's Result(...) raised
+"ValueError: ... Result._missing_ returned -1878847487", which aborted the whole page read instead of one parameter.
+
 Proposed for the baseline (STANDARD.md §11); until then this subclass keeps the framework copy unchanged.
 """
 
-from app.framework.bus import DatalayerBus
+import functools
+import re
+
+from app.framework.bus import BusError, DatalayerBus
+
+
+def unknown_result(e: ValueError):
+    """BusError for "<n> is not a valid Result" / "Result._missing_: returned <n>"; None for other ValueErrors."""
+    text = str(e)
+    if "Result" not in text:
+        return None
+    m = re.search(r"-?\d{6,}", text)
+    code = f"0x{int(m.group()) & 0xFFFFFFFF:08X}" if m else "unknown"
+    return BusError(f"Data Layer result {code} (not known to the Python library)", f"DL_RESULT_{code}")
+
+
+def _known_results(method):
+    @functools.wraps(method)
+    def call(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except ValueError as e:
+            err = unknown_result(e)
+            if err is None:
+                raise
+            raise err from e
+    return call
 
 
 class DriveConnectBus(DatalayerBus):
@@ -20,6 +50,19 @@ class DriveConnectBus(DatalayerBus):
         super().__init__(system, connection)
         self._refs = {}
 
+    @_known_results
+    def read(self, address: str):
+        return super().read(address)
+
+    @_known_results
+    def write(self, address: str, value):
+        return super().write(address, value)
+
+    @_known_results
+    def browse(self, address: str) -> list:
+        return super().browse(address)
+
+    @_known_results
     def metadata(self, address: str) -> dict:
         m = super().metadata(address)
         refs = m["references"]

@@ -39,8 +39,8 @@ const asHours = (idn) => {
 };
 
 // a group of status rows for the set bits of a word: [[bit value, text]]
-const statusRows = (idn, bits, { alarm, on = "Present", off = "–", live = true } = {}) =>
-  bits.map(([bit, text]) => deStatus({ idn, bit, label: text, on, off, alarm, live }));
+const statusRows = (idn, bits, { alarm, warn, on = "Present", off = "–", live = true } = {}) =>
+  bits.map(([bit, text]) => deStatus({ idn, bit, label: text, on, off, alarm, warn, live }));
 
 // --- diagnostics -------------------------------------------------------------------------------------------
 
@@ -92,7 +92,7 @@ function diagStatus() {
       deValue({ idn: "S-0-1305.0.1", label: "System time", live: true })),
     gb("Errors (class 1)", { note: "Bits of S-0-0011. They stay set until the cause is gone and Clear error has run." },
       ...statusRows("S-0-0011", CLASS1, { alarm: true })),
-    gb("Warnings (class 2)", { note: "Bits of S-0-0012." }, ...statusRows("S-0-0012", CLASS2)),
+    gb("Warnings (class 2)", { note: "Bits of S-0-0012." }, ...statusRows("S-0-0012", CLASS2, { warn: true })),
     gb("Status messages (class 3)", { note: "Bits of S-0-0013." }, ...statusRows("S-0-0013", CLASS3, { on: "Yes", off: "No" })));
 }
 
@@ -331,7 +331,7 @@ function openPower() {
       deStatus({ idn: PS, bit: 128, label: "Bb contact", on: "Closed", off: "Open" }),
       deStatus({ idn: PS, bit: 16384, label: "Ready for enabling", on: "Yes", off: "No" }),
       deStatus({ idn: PS, bit: 2048, label: "Braking resistor", on: "Active", off: "Inactive" }),
-      deStatus({ idn: PS, bit: 4096, label: "Warning", on: "Active", off: "–" }),
+      deStatus({ idn: PS, bit: 4096, label: "Warning", on: "Active", off: "–", warn: true }),
       deStatus({ idn: PS, bit: 8192, label: "Error", on: "Active", off: "–", alarm: true })),
     gb("Mains",
       deValue({ idn: "S-0-1702.0.17", label: "Voltage L1-L2 (RMS)", live: true }),

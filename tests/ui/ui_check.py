@@ -45,13 +45,13 @@ def enter(b, selector):
 
 # one layout on every page: equal box widths, equal heights per grid row, value columns at the same x, 30 px rows
 LAYOUT = """
-const gs = [...document.querySelectorAll('#page-body .de-grid > fieldset.gb:not(.wide)')];
+const gs = [...document.querySelectorAll('#page-body .de-grid > fieldset.gb:not(.wide):not(.folded)')];
 const bad = [];
 if (new Set(gs.map(g => Math.round(g.getBoundingClientRect().width))).size > 1) bad.push('box widths differ');
 const rows = {};
 gs.forEach(g => { const r = g.getBoundingClientRect(); (rows[Math.round(r.top)] ??= []).push(Math.round(r.height)); });
 if (Object.values(rows).some(h => new Set(h).size > 1)) bad.push('box heights differ in a row');
-const xs = new Set([...document.querySelectorAll('#page-body table.de-t td.de-v')].map(td =>
+const xs = new Set([...document.querySelectorAll('#page-body table.de-t td.de-v')].filter(td => !td.closest('.folded')).map(td =>
   Math.round(td.getBoundingClientRect().left - td.closest('fieldset').getBoundingClientRect().left)));
 if (xs.size > 1) bad.push('value columns at x ' + [...xs].join('/'));
 if ([...document.querySelectorAll('#page-body table.de-t tr')].some(r => r.offsetHeight && r.offsetHeight < 29)) bad.push('row under 30 px');
@@ -87,6 +87,21 @@ try:
     # open the XCS overview from the table
     b.js("[...document.querySelectorAll('#drives-body tr.drow')].find(r => r.textContent.includes('XCS-7260109033456')).querySelector('td:nth-child(2) .linkbtn').click()")
     b.check(b.until("!$('page-view').hidden && $('page-title').textContent.startsWith('Overview')"), "device overview opens")
+    # 0.5.1: boxes start folded and a folded box reads nothing; opening one reads its parameters
+    b.check(b.until("document.querySelectorAll('#page-body fieldset.gb').length >= 4 && [...document.querySelectorAll('#page-body fieldset.gb')].every(f => f.classList.contains('folded'))"),
+            "first visit: every box folded")
+    b.js("window.__reads = []; const f0 = window.fetch; window.fetch = (u, o) => { if (String(u).includes('/params?')) window.__reads.push(decodeURIComponent(String(u))); return f0(u, o); }")
+    b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Device').click()")      # reopen the page
+    time.sleep(1.5)
+    b.check(b.js("return window.__reads.length") == 0, "folded boxes: no parameter reads")
+    b.js("[...document.querySelectorAll('.gb-fold')].find(x => x.textContent === 'Type plate').click()")
+    b.check(b.until("[...document.querySelectorAll('#page-body output')].some(x => x.textContent === 'R911426583')"), "opened box reads its values")
+    b.check(b.js("return window.__reads.length === 1 && window.__reads[0].includes('S-0-1300.0.11') && !window.__reads[0].includes('S-0-0383')"),
+            "only that box's parameters read")
+    b.shot("1a-folded-first")
+    # from here on every box opens unless the check folded it itself (stored "1"), so the page checks see the values
+    b.js("const g = Storage.prototype.getItem; Storage.prototype.getItem = function (k) { const v = g.call(this, k); return v === null && String(k).startsWith('de-fold:') ? '0' : v; }")
+    b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Device').click()")
     b.check(b.until("$('page-body').textContent.includes('MS2S02-A0BYN')"), "motor type at XD03")
     b.check(b.until("[...document.querySelectorAll('#page-body output')].some(x => x.textContent === 'R911426583')"), "type plate: order number")
     b.check(b.js("return !document.querySelector('#page-body svg')"), "no drawings on the device tab")
@@ -166,8 +181,8 @@ try:
     b.check(b.until("$('page-title').textContent.startsWith('Master communication')"), "master communication opens")
     b.check(b.until("[...document.querySelectorAll('output.de-out')].some(o => o.textContent === 'Operational (A0007)')"), "EtherCAT state Op")
     b.check(b.until("[...document.querySelectorAll('table.de-t th.mono')].some(th => th.textContent === 'S-0-0047')"), "MDT list shows S-0-0047")
-    b.check(b.until("[...document.querySelectorAll('tr.de-st')].find(r => r.querySelector('th').textContent === 'Drive On')?.querySelector('input').checked"),
-            "control word: Drive On")
+    b.check(b.until("[...document.querySelectorAll('tr.de-st')].find(r => r.querySelector('th').textContent === 'Drive On')?.querySelector('.de-lamp.on')"),
+            "control word: Drive On (green lamp)")
     b.check(b.js("return !document.querySelector('tr.de-st.alarm')"), "no communication error shown")
     layout(b, "master communication")
     b.shot("1g-mastercomm")
@@ -175,7 +190,7 @@ try:
     # 0.5.0 pages
     def page(name):
         b.js(f"document.querySelector('.tree .node[data-page=\"{name}\"] .label').click()")
-    status_on = "[...document.querySelectorAll('tr.de-st')].find(r => r.querySelector('th').textContent === '{}')?.querySelector('input').checked"
+    status_on = "[...document.querySelectorAll('tr.de-st')].find(r => r.querySelector('th').textContent === '{}')?.querySelector('.de-lamp.on')"
     page("diagnostics")
     b.check(b.until("$('page-title').textContent.startsWith('Diagnostics')"), "diagnostics opens")
     b.check(b.until(status_on.format("In position")), "class 3: In position")
@@ -210,6 +225,37 @@ try:
     b.check(b.js("return document.querySelectorAll('#page-body meter').length === 2"), "supply and braking resistor meters")
     layout(b, "power supply")
     b.shot("1m-power")
+
+    # 0.5.1: status bits are lamps, not check boxes
+    b.check(b.js("return document.querySelectorAll('tr.de-st .de-lamp').length >= 8 && !document.querySelector('tr.de-st input')"),
+            "status rows show lamps")
+    b.check(b.js("return document.querySelectorAll('tr.de-st .de-lamp.on').length >= 4 && document.querySelectorAll('tr.de-st .de-lamp.off').length >= 2"),
+            "lamps on and off")
+    # groups fold from their title, and stay folded when the page opens again
+    FOLD = "[...document.querySelectorAll('.gb-fold')].find(x => x.textContent === 'Mains')"
+    b.js(f"{FOLD}.click()")
+    b.check(b.js(f"const f = {FOLD}.closest('fieldset'); return f.classList.contains('folded') && f.querySelector('table').offsetHeight === 0"),
+            "group folds")
+    page("power supply")
+    b.check(b.until(f"{FOLD}?.closest('fieldset').classList.contains('folded')"), "folded group stays folded")
+    layout(b, "power supply with a folded group")
+    b.shot("1n-folded")
+    b.js(f"{FOLD}.click()")
+    b.check(b.js(f"return !{FOLD}.closest('fieldset').classList.contains('folded')"), "group unfolds")
+    # mode buttons: the XCS axis is enabled (AF), so CM/PM are off; XMD axis 1 (bb, PM) switches to OM and back
+    b.check(b.until("$('st-om').classList.contains('on') && $('st-om').disabled && $('st-cm').disabled && $('st-pm').disabled"),
+            "AF: mode buttons locked")
+    b.js(f"{axis(XMD1)}.click()")
+    b.check(b.until("$('st-pm').classList.contains('on') && !$('st-om').disabled && !$('st-cm').disabled"), "bb in PM: OM/CM clickable")
+    b.js("$('st-om').click()")
+    b.check(b.until("$('st-om').classList.contains('on') && $('banner').textContent.startsWith('Switched to operating mode')", 10),
+            "switched to OM from the status bar")
+    b.js("$('st-pm').click()")
+    b.check(b.until("$('st-pm').classList.contains('on') && $('banner').textContent.startsWith('Switched to parameterization mode')", 10),
+            "and back to PM")
+    b.shot("1o-modes")
+    b.js(f"{axis(XCS)}.click()")
+    b.check(b.until("$('st-om').classList.contains('on') && $('st-state').textContent === 'AF'"), "back on the XCS axis (AF, OM)")
 
     # select the enabled XCS axis: status bar AF / OM, folders appear
     b.js(f"{axis(XCS)}.click()")

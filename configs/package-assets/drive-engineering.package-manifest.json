@@ -20,9 +20,15 @@
         "id": "drive-engineering",
         "title": "Drive Engineering",
         "icon": "bosch-ic-automation",
-        "link": "/drive-engineering/?token=${bearertoken}",
-        "target": "embedded",
-        "items": []
+        "items": [
+          {
+            "id": "drive-engineering-main",
+            "title": "Drives",
+            "link": "/drive-engineering/?token=${bearertoken}",
+            "target": "embedded",
+            "items": []
+          }
+        ]
       }
     ],
     "overview": [
