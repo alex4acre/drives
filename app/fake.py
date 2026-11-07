@@ -153,33 +153,33 @@ GUESSED = {
     "S-0-0159.0.0": ("10.0000", 0x04220000, "deg", None),
     "P-0-0098.0.0": ("5.0000", 0x04220000, "deg", None),
     "P-0-0098.0.1": ("0.0000", ATTR_SIGNED4_RO, "deg", None),
-    # Power supply (XCS: converter with its own mains connection)
-    "S-0-1720.0.2": (binary(0b0100_0000_1111_0000), ATTR_BIN_RO, "--", None),
-    "S-0-1702.0.17": ("401.2", ATTR_SIGNED4_1_RO, "V", None),
-    "S-0-1702.0.18": ("399.8", ATTR_SIGNED4_1_RO, "V", None),
-    "S-0-1702.0.19": ("400.5", ATTR_SIGNED4_1_RO, "V", None),
-    "S-0-1702.0.12": ("50.0", ATTR_SIGNED4_1_RO, "Hz", None),
-    "S-0-1702.0.3": ("0.4", ATTR_SIGNED4_1_RO, "A", None),
-    "S-0-1702.0.4": ("0.4", ATTR_SIGNED4_1_RO, "A", None),
-    "S-0-1702.0.5": ("0.4", ATTR_SIGNED4_1_RO, "A", None),
-    "S-0-1707.0.1": ("560.0", ATTR_SIGNED4_1_RO, "V", None),
-    "S-0-0381.0.0": ("0.1", ATTR_SIGNED4_1_RO, "A", None),
-    "P-0-0114.0.0": ("400", 0x40120000, "V", None),
-    "S-0-1732.0.1": ("135.0", ATTR_SIGNED4_1_RO, "uF", None),
-    "S-0-1710.0.2": ("6.0", ATTR_SIGNED4_1_RO, "%", None),
+    # Power supply: values READ from the XCS2 on the X3 (2026-11-07, 0.5.1); only the status word is still made up
+    "S-0-1720.0.2": (binary(0b1100_0000_1111_0000), ATTR_BIN_RO, "--", None),   # read from the XCS2
+    "S-0-1702.0.17": ("123.5", ATTR_SIGNED4_1_RO, "V", None),
+    "S-0-1702.0.18": ("86.2", ATTR_SIGNED4_1_RO, "V", None),
+    "S-0-1702.0.19": ("86.5", ATTR_SIGNED4_1_RO, "V", None),
+    "S-0-1702.0.12": ("60.08", ATTR_SIGNED4_1_RO, "Hz", None),
+    "S-0-1707.0.1": ("168.7", ATTR_SIGNED4_1_RO, "V", None),
+    "S-0-0381.0.0": ("0.000", ATTR_SIGNED4_1_RO, "A", None),
+    "P-0-0114.0.0": ("20", 0x40120000, "V", None),
+    "S-0-1710.0.2": ("0.0", ATTR_SIGNED4_1_RO, "%", None),
     "S-0-1710.0.4": ("80.0", 0x41220000, "%", None),
-    "P-0-0844.0.0": ("2.0", ATTR_SIGNED4_1_RO, "%", None),
-    "P-0-0467.0.0": ("100.0", 0x71220000, "%", None),
-    "P-0-0469.0.0": ("80.0", 0x41220000, "%", None),
-    "S-0-1702.0.141": ("0.0", ATTR_SIGNED4_1_RO, "W", None),
-    "P-0-0833.0.0": ("820", ATTR_RO, "V", None),
-    "S-0-1702.0.140": ("12.5", ATTR_SIGNED4_1_RO, "kWh", None),
-    "S-0-1702.0.13": ("55.0", ATTR_SIGNED4_1_RO, "W", None),
-    "S-0-0382.0.0": ("52.0", ATTR_SIGNED4_1_RO, "W", None),
-    "S-0-0385.0.0": ("40.0", ATTR_SIGNED4_1_RO, "W", None),
-    "S-0-1702.0.14": ("0.8", ATTR_SIGNED4_1_RO, "kWh", None),
-    "S-0-1702.0.15": ("310.4", ATTR_SIGNED4_1_RO, "kWh", None),
+    "P-0-0844.0.0": ("0", ATTR_SIGNED4_1_RO, "%", None),
+    "P-0-0467.0.0": ("0", 0x71220000, "%", None),
+    "P-0-0469.0.0": ("90", 0x41220000, "%", None),
+    "S-0-1702.0.141": ("0", ATTR_SIGNED4_1_RO, "W", None),
+    "P-0-0833.0.0": ("385", ATTR_RO, "V", None),
+    "S-0-1702.0.140": ("0", ATTR_SIGNED4_1_RO, "Ws", None),
+    "S-0-1702.0.13": ("0", ATTR_SIGNED4_1_RO, "W", None),
+    "S-0-0382.0.0": ("0", ATTR_SIGNED4_1_RO, "W", None),
+    "S-0-0385.0.0": ("0", ATTR_SIGNED4_1_RO, "W", None),
+    "S-0-1702.0.14": ("6", ATTR_SIGNED4_1_RO, "Ws", None),
+    "S-0-1702.0.15": ("0.00", ATTR_SIGNED4_1_RO, "kWh", None),
 }
+
+
+# parameters the XCS2 answers with Data Layer result 0x90031001 (read on the X3, 2026-11-07)
+UNKNOWN_RESULT = {"S-0-1702.0.3", "S-0-1702.0.4", "S-0-1702.0.5", "S-0-1732.0.1"}
 
 
 class FakeAxis:
@@ -347,6 +347,11 @@ class FakeBus(fakebus.FakeBus):
             if len(parts) in (5, 6) and parts[1] == "subdevices" and parts[3] == "sercos-idns":
                 ax = self._axis("read", address, parts[0], parts[2])
                 ax.refresh()
+                if parts[4] in UNKNOWN_RESULT:
+                    # the XCS2 answers these with a result code ctrlxdatalayer doesn't know; DriveConnectBus turns
+                    # it into this BusError (app/dlbus.py)
+                    raise BusError(f"read {address}: Data Layer result 0x90031001 (not known to the Python library)",
+                                   "DL_RESULT_0x90031001")
                 p = ax.params.get(parts[4]) or self._missing("read", address)
                 if len(parts) == 5:
                     return dict(p)

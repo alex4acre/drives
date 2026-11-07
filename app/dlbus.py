@@ -9,8 +9,10 @@ with "read type : DL_INVALID_ADDRESS". This subclass falls back to readOutType, 
 address (every FlatBuffers read asks for them, and the parameter reads are many).
 
 It also turns result codes the Python library doesn't know into a BusError: DRIVE Connect answered a power
-supply parameter on the XCS2 with 0x90030001 (2026-11-07), and ctrlxdatalayer's Result(...) raised
-"ValueError: ... Result._missing_ returned -1878847487", which aborted the whole page read instead of one parameter.
+supply parameter on the XCS2 with 0x90031001 (S-0-1702.0.3/.4/.5 phase currents, S-0-1732.0.1 capacitance; read
+on the X3 2026-11-07), and ctrlxdatalayer's Result(...) raised "error in Result._missing_: returned -1878847487
+instead of None or a valid member", which aborted the whole page read instead of one parameter. Python 3.12 (the
+snap's core24) raises that as TypeError, older Pythons as ValueError ("... is not a valid Result"): both are caught.
 
 Proposed for the baseline (STANDARD.md §11); until then this subclass keeps the framework copy unchanged.
 """
@@ -21,7 +23,7 @@ import re
 from app.framework.bus import BusError, DatalayerBus
 
 
-def unknown_result(e: ValueError):
+def unknown_result(e: Exception):
     """BusError for "<n> is not a valid Result" / "Result._missing_: returned <n>"; None for other ValueErrors."""
     text = str(e)
     if "Result" not in text:
@@ -36,7 +38,7 @@ def _known_results(method):
     def call(self, *args, **kwargs):
         try:
             return method(self, *args, **kwargs)
-        except ValueError as e:
+        except (ValueError, TypeError) as e:
             err = unknown_result(e)
             if err is None:
                 raise

@@ -193,8 +193,9 @@ class CoreTest(unittest.TestCase):
                 break
             time.sleep(0.05)
         st = self.core.read_all_status(*XCS)
-        self.assertEqual((st["state"], st["done"], st["errors"]), ("done", st["total"], 0))
-        self.assertEqual(st["cached"], st["total"])
+        from app.fake import UNKNOWN_RESULT       # the parameters the XCS2 doesn't answer (0x90031001)
+        self.assertEqual((st["state"], st["done"], st["errors"]), ("done", st["total"], len(UNKNOWN_RESULT)))
+        self.assertEqual(st["cached"], st["total"] - len(UNKNOWN_RESULT))
 
     def test_bad_path_segments(self):
         for drv, sub in (("../x", "subdevice-0"), ("a/b", "s"), ("", "s")):
