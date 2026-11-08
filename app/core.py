@@ -436,9 +436,12 @@ class Core:
     #   create import-parameter {"fileName": "x.par", "setIndex": 0..2}
     #   read <node> -> {"Tasks": [{id, state pending|running|done|failed, progress, progressInfo
     #                   "P-0-0250.0.1: 302/545", result {mainDiagnosisCode, detailedDiagnosisCode, moreInfo}}]}
-    # There is no "Modified" type: it is an "All" export filtered by P-0-0013 here (app/parfile.py).
+    # There is no "Modified" type: it is a "Backup" export filtered by P-0-0013 here (app/parfile.py). Not an "All"
+    # export: on the XCS2 (AXS-V-0610, X3 2026-11-08) "All" fails every time at P-0-3908.10.3, which the drive never
+    # answers (DRIVE Connect: "context deadline exceeded ... 2s"), and one such parameter fails the whole export.
+    # Changed IDNs the Backup export doesn't hold are reported as "missing".
 
-    KINDS = {"all": "All", "backup": "Backup", "modified": "All"}
+    KINDS = {"all": "All", "backup": "Backup", "modified": "Backup"}
 
     def _index(self) -> dict:
         try:
@@ -543,13 +546,17 @@ class Core:
                 self._wait_file(target)
                 count = parfile.summary(target).get("count")
             else:
+                missing = []
                 tmp = f".de-tmp-{int(time.time())}.par"
                 tmp_path = os.path.join(self.par_dir, tmp)
                 try:
-                    self._task(drive, sub, "export-parameter", {"fileName": tmp, "backupType": "All"})
+                    self._task(drive, sub, "export-parameter", {"fileName": tmp, "backupType": self.KINDS[kind]})
                     self._wait_file(tmp_path)
                     with open(tmp_path, encoding="utf-8") as f:
-                        text, count = parfile.modified(f.read(), changed)
+                        full = f.read()
+                    text, count = parfile.modified(full, changed)
+                    have = {parfile.full_idn(r[0]) for r in parfile.split(full)[1]}
+                    missing = [i for i in changed if parfile.full_idn(i) not in have]
                     with open(target + ".tmp", "w", encoding="utf-8") as f:
                         f.write(text)
                     os.replace(target + ".tmp", target)
@@ -559,7 +566,7 @@ class Core:
                     except OSError:
                         pass
             self._index_add(name, {"kind": kind, "drive": drive, "sub": sub, "made": time.time()})
-            return {"count": count}
+            return {"count": count, "missing": missing} if kind == "modified" else {"count": count}
         return self._start_parjob(drive, sub, {"action": "backup", "kind": kind, "file": name}, run)
 
     def load(self, token, drive, sub, name, set_index=0) -> dict:

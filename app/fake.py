@@ -237,7 +237,9 @@ class FakeAxis:
         # lists as the XCS2 answered them (X3, 2026-11-07; shortened)
         self.set("P-0-0013.0.0", "S-0-0015 S-0-0016 S-0-0024 S-0-0032 S-0-0100 S-0-0101 S-0-0106 S-0-0107 S-0-0109 "
                  "S-0-0111 S-0-0113 S-0-0141 S-0-0159 S-0-0277", 0x70560001)
-        self.set("S-0-0192.0.0", " ".join(i.replace(".0.0", "") for i in sorted(self.params)[:120]), 0x70560001)
+        # the backup list holds every changed parameter, as on the XCS2 (X3 2026-11-08: 98 of 98 in S-0-0192)
+        backup = sorted(set(sorted(self.params)[:120]) | {d.normalize_idn(i) for i in self.params["P-0-0013.0.0"]["data"].split()})
+        self.set("S-0-0192.0.0", " ".join(i.replace(".0.0", "") for i in backup), 0x70560001)
         # the drive oscilloscope: attributes and defaults as read on the X3 (2026-11-07)
         for idn, data, attr, unit, lo, hi in (
                 ("P-0-0020.0.0", binary(0), 0x00010001, "--", "--", "--"),

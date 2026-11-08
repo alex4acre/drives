@@ -137,6 +137,18 @@ class BackupLoadTest(unittest.TestCase):
         self.assertEqual(files["ax-modified.par"]["kind"], "modified")
         self.assertEqual(files["ax-modified.par"]["count"], 14)
 
+    def test_modified_uses_the_backup_export_and_reports_missing(self):
+        fake = self.bus.drives[XCS[0]]["axes"][XCS[1]]
+        fake.params["P-0-3908.10.3"] = dict(fake.params["S-0-0100.0.0"], name="not in the Backup list")
+        p13 = fake.params["P-0-0013.0.0"]
+        p13["data"] = p13["data"] + " P-0-3908.10.3"
+        self.core.backup("", *XCS, "m", "modified")
+        j = self.done()
+        self.assertEqual(j["state"], "done", j)
+        self.assertEqual([t["type"] for ts in self.bus.tasks.values() for t in ts], ["Backup"])
+        self.assertEqual(j["missing"], ["P-0-3908.10.3"])
+        self.assertEqual(j["count"], 14)
+
     def test_backup_refuses_existing_names_and_bad_kinds(self):
         self.core.backup("", *XCS, "one", "backup")
         self.done()

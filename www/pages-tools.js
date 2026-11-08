@@ -16,7 +16,7 @@
 //   motor in the memory, S-0-0141 = motor the parameters are for (they differ: F2008, clearing it runs C0700 unless
 //   P-0-0556 bit 3). Load defaults sets P-0-4090 first (app/core.py load_defaults): 0x0000 C0700, 0x0001 C0750.
 // Backup: DRIVE Connect 4.6.3 export-parameter (All | Backup) and import-parameter (file, set 0..2); "Modified" is an
-//   All export filtered by P-0-0013 in the app. Files stay in DRIVE Connect's folder of the active configuration.
+//   Backup export filtered by P-0-0013 in the app (an All export fails on the XCS2 at P-0-3908.10.3). Files stay in DRIVE Connect's folder of the active configuration.
 // Oscilloscope (reference book 0x2BC0..0x2BCA, read on the XCS2 2026-11-07):
 //   P-0-0023/0024/0147/0148 signal of channel 1-4 (an IDN of P-0-0149), lists P-0-0021/0022/0145/0146 (4-byte hex,
 //   raw values of the signal: scaled with the signal's decimals here), P-0-0031 time resolution (µs), P-0-0032 values
@@ -475,8 +475,9 @@ function openBackup() {
     progText.textContent = j.state === "idle" ? "No backup or load since the app started"
       : j.state === "running" ? `${what}: ${j.progress || 0} %${j.info ? " – " + j.info : ""}`
         : j.state === "done" ? `${what}: done${j.count !== undefined ? `, ${j.count} parameters` : ""} (${fmtTime(j.finished)})`
+          + (j.missing && j.missing.length ? ` – not in DRIVE Connect's Backup export, so not saved: ${j.missing.join(", ")}` : "")
           : `${what}: failed – ${j.error || ""}`;
-    progText.className = "de-out" + (j.state === "failed" ? " bad" : j.state === "done" ? " good" : "");
+    progText.className = "de-out" + (j.state === "failed" ? " bad" : j.state === "done" ? (j.missing && j.missing.length ? " warn" : " good") : "");
   }
   async function pollJob() {
     while (gen === P.gen) {
