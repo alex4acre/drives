@@ -362,3 +362,13 @@ button.jog.on { background: var(--accent); color: var(--accent-text, #fff); bord
 .de-cmp thead th { text-align: left; font-weight: 600; color: var(--muted); }
 .de-cmp td.chg { font-weight: 600; color: var(--accent); }
 .de-out.bad { color: var(--err); }
+
+/* serial commissioning (serial.js) */
+.gb-title { font-weight: 500; padding: 0 4px; }
+.ser-drives td, .ser-progress td { vertical-align: middle; }
+.ser-drives tr.ser-drive td { font-weight: 500; background: var(--surface-2, #f3f5f7); }
+.ser-drives td.ser-axis { padding-left: 24px; }
+.ser-progress progress { width: 120px; }
+.ser-progress tr.st-skipped td { color: var(--muted); }
+input.ser-file { max-width: 260px; }
+.tree .node.ser-node .label { font-weight: 500; }

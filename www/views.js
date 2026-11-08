@@ -125,6 +125,7 @@ function openDialog(id) {
   if (id === "commissioning") return openCommissioning();
   if (id === "backup") return openBackup();
   if (id === "setup") return openSetup();
+  if (id === "safety") return openSafety();
   if (id === "autotune") return openAutotune();
   return openOverview();
 }

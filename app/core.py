@@ -30,6 +30,7 @@ from app import drive as d
 from app import parfile
 from app.scope import ScopeJob
 from app.setup import SetupTools
+from app.serial import SerialJob
 from app.framework.appdata import JsonFile
 from app.framework.bus import BusError
 
@@ -116,6 +117,7 @@ class Core:
         self.index = os.path.join(data_dir, "parfiles.json")         # backup type and axis of the files made here
         self.scope = ScopeJob(self)                                  # the multi-axis oscilloscope (app/scope.py)
         self.setup = SetupTools(self, data_dir)                      # setup mode, jog, autotune (app/setup.py)
+        self.serial = SerialJob(self, data_dir)                      # serial commissioning (app/serial.py)
 
     @property
     def config(self) -> dict:
@@ -296,12 +298,15 @@ class Core:
 
     # --- commands ------------------------------------------------------------------------------------------
 
-    def run_command(self, token: str, drive: str, sub: str, idn: str, timeout_s: float = 15.0) -> dict:
+    LONG_COMMANDS = {"P-0-0541.0.0": 120.0}       # C2100 brake check: release test, then holding torque test
+
+    def run_command(self, token: str, drive: str, sub: str, idn: str, timeout_s: float = None) -> dict:
         """Start a drive command (write 3), wait for its acknowledgment, then clear it again (write 0), as a master
         does (manual 8.3.3). Returns the command status and the diagnosis afterwards."""
         idn = d.normalize_idn(idn)
         path = self.param_path(drive, sub, idn)
         self.setup.refuse_in_setup(token, drive, sub, idn)        # no C2200 in setup mode
+        timeout_s = timeout_s or self.LONG_COMMANDS.get(idn, 15.0)
         result = "busy"
         with self.bus.session(token):
             raw = self.bus.read(path)

@@ -300,6 +300,27 @@ class FakeAxis:
         self.set("P-0-0182.0.0", "0 0 0 0 0", 0x00540000, unit="Hz")
         if "S-0-0348.0.0" not in self.params or self.params["S-0-0348.0.0"].get("attribute") == ATTR_RW:
             self.set("S-0-0348.0.0", "0.0", 0x01220000, unit="%")
+        # STO as read on the XCS2 (X3 2026-11-08: P-0-0106 0b0111, P-0-0101 does not answer); E-Stop and brake check
+        # made up from the reference book
+        self.set("P-0-0106.0.0", binary(0b0111), 0x70010001)
+        self.set("P-0-0008.0.0", binary(0b001), 0x40010000)
+        self.set("P-0-0223.0.0", binary(1), ATTR_BIN_RO)
+        self.set("S-0-0429.0.0", "1000.000", 0x03220000, unit="rad/s^2")
+        self.set("P-0-0539.0.0", binary(0b1111), ATTR_BIN_RO)
+        self.set("P-0-0549.0.0", "1000000", 0x70120000, unit="s")
+        self.set("P-0-0550.0.0", "28800", 0x00120000, unit="s")
+        self.set("P-0-0554.0.0", "4.20", 0x72220000, unit="Nm")
+        self.set("P-0-0546.0.0", "0.35", 0x72220000, unit="Nm")
+        self.set("P-0-0526.0.0", "0.0021", 0x74220000, unit="deg")
+        self.set("P-0-0547.0.0", "2.50", 0x02220000, unit="Nm")
+        self.set("P-0-0553.0.0", "1.3", 0x01120000)
+        self.set("P-0-0548.0.0", "1.0000", 0x04220000, unit="deg")
+        self.set("P-0-0541.0.0", binary(0), ATTR_CMD)
+        self.set("S-0-1350.0.0", binary(0), ATTR_CMD)
+        self.set("P-0-0190.0.0", "1112035.4", ATTR_SIGNED4_1_RO, unit="s")
+        if "S-0-0030.0.0" not in DEVICE_PARAMS:
+            self.set("S-0-0030.0.0", "FWA-XD1-AXS-V-0610N-NN-00", ATTR_TEXT_RO)
+        self.offline_until = 0.0       # restarting (C6400): every read fails until then
         self.setup = False             # P-0-0115 bit 11
         self.cmd_fail = set()          # commands that ended with an error (dataState error bit)
         self.pos = 0.0                 # position in setup mode (deg)
@@ -491,6 +512,17 @@ class FakeAxis:
                 self.state = "Ab"
             self.diag = "A0012 Control and power sections ready for operation"
             return
+        if idn == "P-0-0541.0.0":                 # C2100 brake check: needs drive enable
+            if self.state != "AF":
+                self.cmd_fail.add(idn)
+                return
+            self.command_until[idn] = time.monotonic() + 1.0
+            self.params["P-0-0539.0.0"]["data"] = binary(0b1111)
+            self.params["P-0-0549.0.0"]["data"] = str(int(float(self.params["P-0-0190.0.0"]["data"])))
+            return
+        if idn == "S-0-1350.0.0":                 # C6400 reboot: handled by the bus (all axes of the drive)
+            self.reboot = True
+            return
         if idn == "P-0-0162.0.0":                 # C1800 autotune: setup mode and drive enable needed
             if not self.setup or self.state != "AF":
                 self.cmd_fail.add(idn)
@@ -566,11 +598,30 @@ class FakeBus(fakebus.FakeBus):
                                                  "Ab", "OM", "A0012 Control and power sections ready for operation",
                                                  error="F2028 Excessive deviation", phase=1.0, motor="changed")}},
         }
+        # SafeMotion on the XMD's first axis (made up from the reference book): the XCS has STO only, like the X3's XCS2
+        smo = self.drives["XMD-7260207098639"]["axes"]["subdevice-0"]
+        for idn, data, attr in (("P-0-3231.0.0", "0x02000001", 0x70320001),            # NO, no safety error
+                                ("P-0-3237.0.0", binary(0b1000_0000_1000_0001), 0x70010001),
+                                ("P-0-3200.0.0", "FWS-SMO-14V04", 0x70440001),
+                                ("P-0-3200.0.5", "0x00012A04", 0x70320001), ("P-0-3200.0.6", "0x0001B1C2", 0x70320001),
+                                ("P-0-3203.0.1", "0x11200002", 0x70320001), ("P-0-3203.0.2", "0x11200001", 0x70320001),
+                                ("P-0-3235.0.1", "4711", 0x70120001), ("P-0-3235.0.2", "4711", 0x70120001),
+                                ("P-0-3234.0.1", "0x5E1A9C03", 0x70320001), ("P-0-3234.0.2", "720000", 0x70120001),
+                                ("P-0-3234.0.4", "0x0B77D210", 0x70320001), ("P-0-3234.0.5", "720000", 0x70120001),
+                                ("P-0-3230.0.0", "3", 0x70110001), ("P-0-3201.0.0", "0", 0x70110001),
+                                ("P-0-3322.0.0", binary(0b11), 0x70010001), ("P-0-3323.0.0", binary(0b1), 0x70010001)):
+            smo.set(idn, data, attr, unit="s" if idn in ("P-0-3234.0.2", "P-0-3234.0.5") else "--")
+        for drv in self.drives.values():          # the others have no SafeMotion: no P-0-32xx..34xx (as the XCS2 at .22)
+            for ax in drv["axes"].values():
+                if ax is not smo:
+                    for idn in [i for i in ax.params if i[:6] in ("P-0-32", "P-0-33", "P-0-34")]:
+                        del ax.params[idn]
         self.reads = 0               # Data Layer reads of drive nodes, for tests
         self.par_dir = None          # DRIVE Connect's file folder (set by main / the tests)
         self.tasks = {}              # export/import node -> [task]
         self.task_seq = 0
         self.task_s = 1.0            # how long a simulated export/import takes
+        self.reboot_s = 3.0          # how long a C6400 restart takes
 
     # --- devices/drives --------------------------------------------------------------------------------
 
@@ -623,6 +674,8 @@ class FakeBus(fakebus.FakeBus):
             self.reads += 1
             if len(parts) == 1 and parts[0] in self.drives:
                 return dict(self.drives[parts[0]]["info"])
+            if len(parts) == 2 and parts[1] == "firmware-download" and parts[0] in self.drives:
+                return {"Tasks": [self._task_state(t) for t in self.tasks.get(address.strip("/"), [])]}
             if len(parts) == 4 and parts[3] in ("export-parameter", "import-parameter"):
                 self._axis("read", address, parts[0], parts[2])
                 return {"Tasks": [self._task_state(t) for t in self.tasks.get(address.strip("/"), [])]}
@@ -632,6 +685,8 @@ class FakeBus(fakebus.FakeBus):
                         "lastSeen": 134384546804570641}
             if len(parts) in (5, 6) and parts[1] == "subdevices" and parts[3] == "sercos-idns":
                 ax = self._axis("read", address, parts[0], parts[2])
+                if time.monotonic() < ax.offline_until:
+                    raise BusError(f"read {address}: DL_FAILED (S/IP: no route to host)", "DL_FAILED")
                 ax.refresh()
                 if parts[4] in UNKNOWN_RESULT:
                     # the XCS2 answers these with a result code ctrlxdatalayer doesn't know; DriveConnectBus turns
@@ -651,6 +706,8 @@ class FakeBus(fakebus.FakeBus):
 
     def create(self, address: str, value):
         parts = self._split(address)
+        if parts is not None and len(parts) == 2 and parts[1] == "firmware-download":
+            return self._firmware_create(address, parts[0], value)
         if parts is None or not (len(parts) == 4 and parts[3] in ("export-parameter", "import-parameter")):
             return super().create(address, value)
         self._allowed(f"create {address}")
@@ -670,6 +727,23 @@ class FakeBus(fakebus.FakeBus):
             self.tasks.setdefault(address.strip("/"), []).append(task)
             return tid
 
+    def _firmware_create(self, address, drive, value):
+        """DRIVE Connect 4.6.3 (X3 .22): createType string = the file name; ctrlX DRIVE must be in CM."""
+        self._allowed(f"create {address}")
+        with self.drive_lock:
+            drv = self.drives.get(drive) or self._missing("create", address)
+            name = value if isinstance(value, str) else ""
+            if not name.lower().endswith((".fwa", ".ibf")) or not (self.par_dir and os.path.isfile(os.path.join(self.par_dir, name))):
+                raise BusError(f"create {address}: DL_INVALID_VALUE", "DL_INVALID_VALUE")
+            if any(ax.mode != "CM" for ax in drv["axes"].values()):
+                raise BusError(f"create {address}: DL_FAILED (drive not in CM)", "DL_FAILED")
+            self.task_seq += 1
+            tid = "fwdl_" + str(self.task_seq)
+            task = {"id": tid, "start": time.monotonic(), "export": False, "file": name, "axis": None,
+                    "type": "firmware", "finished": False, "failed": False, "drive": drive}
+            self.tasks.setdefault(address.strip("/"), []).append(task)
+            return tid
+
     def _task_state(self, t):
         if t["failed"]:
             return {"id": t["id"], "state": "failed", "progress": 0, "createdAt": 0, "finishedAt": 0,
@@ -684,6 +758,10 @@ class FakeBus(fakebus.FakeBus):
                     "createdAt": 0, "finishedAt": 0}
         if not t["finished"]:
             t["finished"] = True
+            if t.get("type") == "firmware":             # active after the restart
+                version = re.sub(r"\.(fwa|ibf)$", "", t["file"], flags=re.IGNORECASE)
+                for ax in self.drives[t["drive"]]["axes"].values():
+                    ax.pending_fw = version
             if t["export"] and self.par_dir:
                 ax = t["axis"]
                 keep = set(ax.params) if t["type"] == "All" else \
@@ -694,6 +772,20 @@ class FakeBus(fakebus.FakeBus):
         return {"id": t["id"], "state": "done", "progress": 100, "createdAt": 0, "finishedAt": 0,
                 "result": {"mainDiagnosisCode": 0, "detailedDiagnosisCode": 0,
                            "moreInfo": [{"key": "Duration", "value": f"{self.task_s:.2f}s"}]}}
+
+    def _reboot(self, drive):
+        """C6400: the drive is gone for a moment and comes back in OM, with a downloaded firmware active."""
+        for ax in self.drives[drive]["axes"].values():
+            ax.reboot = False
+            ax.offline_until = time.monotonic() + self.reboot_s
+            ax.params["S-0-1350.0.0"]["data"] = binary(0)
+            ax.command_until.pop("S-0-1350.0.0", None)
+            ax.mode, ax.diag = "OM", "A0012 Control and power sections ready for operation"
+            if getattr(ax, "pending_fw", None):
+                ax.params["S-0-0030.0.0"]["data"] = ax.pending_fw
+                m = re.search(r"A[XM]S-V-\d{4}", ax.pending_fw)
+                ax.props["fw"] = m.group(0) if m else ax.pending_fw
+                ax.pending_fw = None
 
     def write(self, address: str, value):
         parts = self._split(address)
@@ -718,6 +810,9 @@ class FakeBus(fakebus.FakeBus):
                 p["data"] = binary(d.parse_int(value))
                 if d.parse_int(value) == d.CMD_START:
                     ax.command(parts[4])
+                    if getattr(ax, "reboot", False):
+                        self._reboot(parts[0])
+                        return
                 elif d.parse_int(value) == d.CMD_CLEAR and parts[4] == "P-0-4085.0.0" and ax.setup:
                     ax.move()                            # setup mode off: master communication again
                     ax.setup, ax.jog, ax.target = False, 0, None

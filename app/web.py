@@ -28,6 +28,13 @@ static files and the active configuration's load/save hooks: app/framework/web.p
   POST /axes/<drive>/<sub>/step                   {"distance": n} relative move from the actual position
   GET/POST/DELETE /axes/<drive>/<sub>/autotune    C1800: last result / start {"enable": bool} / cancel
   POST /axes/<drive>/<sub>/autotune/undo          write the values from before the last autotune back
+  GET  /serial                                    serial commissioning: the running / last job
+  GET  /parsets                                   parameter sets made by serial backups
+  POST /serial/backup                             {"axes": [{drive, sub, label}], "name", "kind": backup|all}
+  POST /serial/clone                              {"axes": [...], "file", "set": 0..2} one file into every axis
+  POST /serial/restore                            {"name", "set": 0..2} a set back onto its own axes
+  GET  /firmware-files, PUT /firmware-files/<n>   *.fwa / *.ibf in DRIVE Connect's folder; PUT = upload (raw body)
+  POST /serial/firmware                           {"drives": [...], "file"} one drive at a time, restart with C6400
   GET  /recordings, POST /recordings              saved oscilloscope recordings (app data)
   GET  /recordings/<name>
   GET  /scope, POST /scope, DELETE /scope         multi-axis oscilloscope: state / start (app/scope.py validate) / stop
@@ -79,6 +86,14 @@ class RequestHandler(ApiHandler):
         ("POST", AXIS + r"/autotune", "post_autotune"),
         ("DELETE", AXIS + r"/autotune", "delete_autotune"),
         ("POST", AXIS + r"/autotune/undo", "post_autotune_undo"),
+        ("GET", r"/serial", "get_serial"),
+        ("GET", r"/parsets", "get_parsets"),
+        ("POST", r"/serial/backup", "post_serial_backup"),
+        ("POST", r"/serial/clone", "post_serial_clone"),
+        ("POST", r"/serial/restore", "post_serial_restore"),
+        ("GET", r"/firmware-files", "get_firmware_files"),
+        ("PUT", r"/firmware-files/([^/]+)", "put_firmware_file"),
+        ("POST", r"/serial/firmware", "post_serial_firmware"),
         ("GET", r"/recordings", "get_recordings"),
         ("POST", r"/recordings", "post_recording"),
         ("GET", r"/recordings/([^/]+)", "get_recording"),
@@ -196,6 +211,36 @@ class RequestHandler(ApiHandler):
 
     def post_autotune_undo(self, drv, sub):
         self.send_json(200, core.setup.undo_autotune(self.token(), drv, sub))
+
+    def get_serial(self):
+        self.send_json(200, core.serial.status())
+
+    def get_parsets(self):
+        self.send_json(200, core.serial.sets())
+
+    def post_serial_backup(self):
+        b = self.read_json()
+        self.send_json(202, core.serial.backup(self.token(), b.get("axes"), b.get("name", ""), b.get("kind", "backup")))
+
+    def post_serial_clone(self):
+        b = self.read_json()
+        self.send_json(202, core.serial.clone(self.token(), b.get("axes"), b.get("file", ""), b.get("set", 0)))
+
+    def post_serial_restore(self):
+        b = self.read_json()
+        self.send_json(202, core.serial.restore(self.token(), b.get("name", ""), b.get("set", 0)))
+
+    def get_firmware_files(self):
+        self.send_json(200, core.serial.firmware_files())
+
+    def put_firmware_file(self, name):
+        from urllib.parse import unquote
+        from app.serial import MAX_FIRMWARE
+        self.send_json(201, core.serial.upload_firmware(unquote(name), self.read_body(MAX_FIRMWARE)))
+
+    def post_serial_firmware(self):
+        b = self.read_json()
+        self.send_json(202, core.serial.firmware(self.token(), b.get("drives"), b.get("file", "")))
 
     def get_recordings(self):
         self.send_json(200, core.recordings())

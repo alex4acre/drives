@@ -70,6 +70,12 @@ async function loadDrives() {
     return;
   }
   const ul = el("ul");
+  // serial commissioning: a set of drives at once (above the drives)
+  const ser = node("Serial commissioning", { depth: 0, leaf: true, onclick: () => openSerial(),
+    title: "Back up, load parameters and download firmware to a set of drives, one after the other" });
+  ser.firstChild.dataset.page = "serial";
+  ser.firstChild.classList.add("page-node", "ser-node");
+  ul.appendChild(ser);
   for (const drv of S.drives) ul.appendChild(driveNode(drv));
   body.replaceChildren(ul);
   if (S.sel) {
@@ -177,6 +183,7 @@ async function fillAxis(drv, ax, ul) {
     ["Measuring systems", "Encoders: type, evaluation, gearbox, homed state, monitoring", () => openDialog("measuring")],
     ["Drive control loops", "Velocity and position controller, feedforward, filters, following error", () => openDialog("loops")],
     ["Power supply", "Mains, DC bus, braking resistor, power and energy", () => openDialog("power")],
+    ["Safety", "Safe Torque Off, SafeMotion state, checksums, E-Stop and the holding brake check (read-only)", () => openDialog("safety")],
     ["Setup mode", "Move the axis from this page without the control (easy startup): drive enable, jog, steps", () => openDialog("setup")],
     ["Autotune", "Automatic control loop setting (C1800) with the values before and after, and Undo", () => openDialog("autotune")],
     ["Parameter backup", "Save the parameters to a file on the controller (all, backup, modified) or load a file", () => openDialog("backup")],
@@ -268,7 +275,9 @@ function markPage(name) {
     return;
   }
   $("drives-head").classList.remove("sel");
-  if (!S.sel) return;
+  const serNode = document.querySelector('.node[data-page="serial"]');
+  if (serNode) serNode.classList.toggle("sel", name === "serial");
+  if (name === "serial" || !S.sel) return;
   const axisRow = document.querySelector(`[data-axis="${CSS.escape(key(S.sel.drive, S.sel.sub))}"]`);
   const li = axisRow && axisRow.parentElement;
   const n = li && li.querySelector(`.node[data-page="${name}"]`);
@@ -871,7 +880,7 @@ for (const [name, label] of [["openDrives", "Drives"], ["openDriveOverview", "th
   ["openLimits", "Limits"], ["openMasterComm", "Master communication"], ["openDiagnostics", "Diagnostics"],
   ["openMeasuring", "Measuring systems"], ["openLoops", "Drive control loops"], ["openPower", "Power supply"],
   ["openCommissioning", "Commissioning"], ["openBackup", "Parameter backup"], ["openScaling", "Scaling"],
-  ["openSetup", "Setup mode"], ["openAutotune", "Autotune"]]) {
+  ["openSetup", "Setup mode"], ["openAutotune", "Autotune"], ["openSafety", "Safety"], ["openSerial", "Serial commissioning"]]) {
   const f = window[name];
   window[name] = function (...args) {
     navRecord(name, label, () => window[name](...args));

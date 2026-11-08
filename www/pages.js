@@ -230,6 +230,7 @@ function openOverview() {
 
   const tools = gb("Tools",
     tRow("Commissioning", ovLink("Commissioning", () => openCommissioning(), "The essential parameters, on one page or step by step")),
+    tRow("Safety", ovLink("Safety", () => openSafety(), "STO, SafeMotion state, checksums, E-Stop and brake check (read-only)")),
     tRow("Setup mode", ovLink("Setup mode", () => openSetup(), "Drive enable, jog and steps without the control (easy startup)")),
     tRow("Autotune", ovLink("Autotune", () => openAutotune(), "Automatic control loop setting (C1800) with before/after and Undo")),
     tRow("Parameter backup", ovLink("Parameter backup", () => openBackup(), "Save the parameters to a file on the controller or load one")),
