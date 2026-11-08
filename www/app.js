@@ -70,12 +70,6 @@ async function loadDrives() {
     return;
   }
   const ul = el("ul");
-  // serial commissioning: a set of drives at once (above the drives)
-  const ser = node("Serial commissioning", { depth: 0, leaf: true, onclick: () => openSerial(),
-    title: "Back up, load parameters and download firmware to a set of drives, one after the other" });
-  ser.firstChild.dataset.page = "serial";
-  ser.firstChild.classList.add("page-node", "ser-node");
-  ul.appendChild(ser);
   for (const drv of S.drives) ul.appendChild(driveNode(drv));
   body.replaceChildren(ul);
   if (S.sel) {
@@ -275,9 +269,7 @@ function markPage(name) {
     return;
   }
   $("drives-head").classList.remove("sel");
-  const serNode = document.querySelector('.node[data-page="serial"]');
-  if (serNode) serNode.classList.toggle("sel", name === "serial");
-  if (name === "serial" || !S.sel) return;
+  if (!S.sel) return;
   const axisRow = document.querySelector(`[data-axis="${CSS.escape(key(S.sel.drive, S.sel.sub))}"]`);
   const li = axisRow && axisRow.parentElement;
   const n = li && li.querySelector(`.node[data-page="${name}"]`);
@@ -657,6 +649,9 @@ $("scope-head").onclick = () => openScopeWindow();
 
 // /<app>/scope (its own path: ctrlX tells sidebar entries apart by path, not by query)
 const SCOPE_WINDOW = /\/scope\/?$/.test(location.pathname) || new URLSearchParams(location.search).get("view") === "scope";
+// /<app>/serial: serial commissioning, its own ctrlX menu entry shown embedded in the ctrlX page (user 2026-11-08);
+// not reachable from the Drive Engineering window
+const SERIAL_VIEW = /\/serial\/?$/.test(location.pathname);
 
 // open the oscilloscope window, or bring the open one to the front (a named window is reused, not reloaded)
 function openScopeWindow() {
@@ -826,6 +821,15 @@ async function start() {
     openScopePage();
     return;
   }
+  if (SERIAL_VIEW) {                          // serial commissioning on its own: no tree, no axis status bar, no watchlist
+    document.body.classList.add("scope-window", "serial-window");
+    document.title = "Serial commissioning · Drive Engineering";
+    document.querySelector("header h1").textContent = "Drive Engineering · Serial commissioning";
+    await loadDrives();
+    openSerial();
+    every(5000, async () => serStatuses());
+    return;
+  }
   await loadDrives();
   openDrives();
   watchInit();
@@ -880,7 +884,7 @@ for (const [name, label] of [["openDrives", "Drives"], ["openDriveOverview", "th
   ["openLimits", "Limits"], ["openMasterComm", "Master communication"], ["openDiagnostics", "Diagnostics"],
   ["openMeasuring", "Measuring systems"], ["openLoops", "Drive control loops"], ["openPower", "Power supply"],
   ["openCommissioning", "Commissioning"], ["openBackup", "Parameter backup"], ["openScaling", "Scaling"],
-  ["openSetup", "Setup mode"], ["openAutotune", "Autotune"], ["openSafety", "Safety"], ["openSerial", "Serial commissioning"]]) {
+  ["openSetup", "Setup mode"], ["openAutotune", "Autotune"], ["openSafety", "Safety"]]) {
   const f = window[name];
   window[name] = function (...args) {
     navRecord(name, label, () => window[name](...args));

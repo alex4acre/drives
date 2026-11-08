@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Serial commissioning (tree node above the drives): one job over a set of drives / axes through DRIVE Connect
+// Serial commissioning (its own ctrlX menu entry /drive-engineering/serial, embedded; not in the Drive Engineering window): one job over a set of drives / axes through DRIVE Connect
 // (app/serial.py): back up a set (one file per axis), load = clone one file into every selected axis OR restore a
 // saved set onto its own axes, firmware download one drive at a time from the LAST drive on the EtherCAT line back to
 // the nearest, each restarted with C6400 (user 2026-11-08). REST: GET /serial, /parsets, /parfiles, /firmware-files,
@@ -317,21 +317,24 @@ async function serPoll() {
   else serLoadLists().catch(() => {});
 }
 
+// states of every axis (mode, state) for the table
+function serStatuses() {
+  for (const drv of S.drives) for (const ax of drv.axes || []) {
+    api("GET", axisUrl(drv.id, ax.id) + "/status").then((st) => { S.status[key(drv.id, ax.id)] = st; serUpdate(); }).catch(() => {});
+  }
+}
+
 async function openSerial() {
   resetPage();
   deReset();
   showPanel("page-view");
-  markPage("serial");
   pageHead("Serial commissioning", "Back up, load and update firmware on a set of drives at once, one after the other, through DRIVE Connect");
   SER_CONTROLS.length = 0;
   const body = $("page-body");
   body.replaceChildren();
   body.appendChild(deGrid(serDrivesBox(), serBackupBox(), serLoadBox(), serFirmwareBox(), serProgressBox()));
   serUpdate();
-  // states of every axis (mode, state) for the table
-  for (const drv of S.drives) for (const ax of drv.axes || []) {
-    api("GET", axisUrl(drv.id, ax.id) + "/status").then((st) => { S.status[key(drv.id, ax.id)] = st; serUpdate(); }).catch(() => {});
-  }
+  serStatuses();
   try { await serLoadLists(); } catch (e) { banner("Serial commissioning: " + e.message); }
   serPoll();
 }

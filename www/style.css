@@ -371,4 +371,3 @@ button.jog.on { background: var(--accent); color: var(--accent-text, #fff); bord
 .ser-progress progress { width: 120px; }
 .ser-progress tr.st-skipped td { color: var(--muted); }
 input.ser-file { max-width: 260px; }
-.tree .node.ser-node .label { font-weight: 500; }

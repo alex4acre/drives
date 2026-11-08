@@ -53,7 +53,7 @@ AXIS = r"/axes/([^/]+)/([^/]+)"
 
 class RequestHandler(ApiHandler):
     BASE = "/" + app.NAME
-    VIEWS = ("/scope",)     # the oscilloscope window (own sidebar entry: ctrlX tells entries apart by path)
+    VIEWS = ("/scope", "/serial")   # oscilloscope window, serial commissioning (own sidebar entries: ctrlX tells them apart by path)
     ROUTES = [
         ("GET", r"/state", "get_state"),
         ("GET", r"/config", "get_config"),

@@ -787,9 +787,13 @@ try:
     b.shot("8b-safety-smo")
 
     # 0.8.0 Serial commissioning: backup set, restore, firmware (last drive on the bus first)
-    b.js("document.querySelector('.node[data-page=\"serial\"] .label').click()")
+    b.check(b.js("return !document.querySelector('.node[data-page=\"serial\"]') && !document.body.textContent.includes('Serial commissioning')"),
+            "serial commissioning is not reachable from the Drive Engineering window")
+    b.open(URL + "serial?token=dev")                     # its own ctrlX menu entry (embedded)
     b.check(b.until("$('page-title').textContent === 'Serial commissioning' && document.querySelectorAll('.ser-drives input[data-axis]').length === 3"),
-            "serial commissioning lists 3 axes")
+            "serial commissioning page at /serial lists 3 axes")
+    b.check(b.js("return document.body.classList.contains('serial-window') && getComputedStyle(document.querySelector('.tree')).display === 'none'"
+                 " && getComputedStyle($('statusbar')).display === 'none'"), "serial page: no drive tree, no axis status bar")
     b.check(b.until(f"{BTN.format('Back up set')}.disabled"), "nothing selected: backup locked")
     b.js("document.querySelector('.ser-drives tr.ser-drive[data-drive=\"XMD-7260207098639\"] input').click()")
     b.check(b.until("[...document.querySelectorAll('.ser-drives input[data-axis]')].filter(c => c.checked).length === 2"), "drive check box selects both XMD axes")
@@ -805,8 +809,10 @@ try:
     b.check(b.js("return window.__conf.includes('uiset_XMD-7260207098639_subdevice-1.par')"), "restore confirm lists each axis's file")
     b.js("window.__up = 0; api('PUT', '/firmware-files/FWA-XD1-AXS-V-0612N-NN-00.fwa', new Blob(['x'.repeat(4096)]), {raw: true}).then(() => { window.__up = 1; }, (e) => { window.__up = e.message; })")
     b.check(b.until("window.__up === 1", 10), "firmware file uploaded")
-    b.js("document.querySelector('.node[data-page=\"serial\"] .label').click()")
+    b.open(URL + "serial?token=dev")
     b.until("document.querySelectorAll('.ser-drives input[data-axis]').length === 3")
+    b.js("window.confirm = (m) => { window.__conf = m; return true; }")
+    b.js("document.querySelector('.ser-drives tr.ser-drive[data-drive=\"XMD-7260207098639\"] input').click()")
     b.js("document.querySelector('.ser-drives tr.ser-drive[data-drive=\"XCS-7260109033456\"] input').click()")
     b.check(b.until("$('ser-fw-order').textContent === 'XMD2 @1009 → XCS2 @1008'"), "firmware order: last drive on the bus first")
     b.check(b.js("return new Set([...document.querySelectorAll('#page-body .de-btns > button')].map(x => Math.round(x.getBoundingClientRect().width))).size === 1"),
