@@ -124,7 +124,6 @@ function openDialog(id) {
   if (id === "power") return openPower();
   if (id === "commissioning") return openCommissioning();
   if (id === "backup") return openBackup();
-  if (id === "scope") return openScopePage(S.sel);
   return openOverview();
 }
 

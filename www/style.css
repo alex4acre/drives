@@ -317,3 +317,13 @@ table.de-conn tbody tr[onclick], #bk-files tbody tr { cursor: pointer; }
 .sc-currow { margin-bottom: 6px; align-items: center; gap: 16px; }
 .tree-head .tree-title + .tree-title { margin-left: 10px; }
 .scope-table caption { text-align: left; color: var(--muted); padding: 4px 0; caption-side: top; }
+
+/* oscilloscope window (index.html?view=scope): no tree, no axis status bar */
+body.scope-window .tree, body.scope-window #statusbar { display: none !important; }
+body.scope-window .layout { grid-template-columns: 1fr; }
+/* right-click menu: add a parameter to the oscilloscope */
+.ctx-menu { position: fixed; z-index: 1000; background: var(--card); border: 1px solid var(--line); border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .18); padding: 4px 0; min-width: 240px; }
+.ctx-item { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 7px 14px; font: inherit; color: var(--text); cursor: pointer; }
+.ctx-item:hover:not(:disabled) { background: var(--hover); }
+.ctx-item:disabled { color: var(--muted); cursor: default; }

@@ -175,7 +175,6 @@ async function fillAxis(drv, ax, ul) {
     ["Drive control loops", "Velocity and position controller, feedforward, filters, following error", () => openDialog("loops")],
     ["Power supply", "Mains, DC bus, braking resistor, power and energy", () => openDialog("power")],
     ["Parameter backup", "Save the parameters to a file on the controller (all, backup, modified) or load a file", () => openDialog("backup")],
-    ["Oscilloscope", "Opens the oscilloscope (several drives on one time axis) with this axis added", () => openDialog("scope")],
   ]) {
     const n = node(label, { depth: 2, leaf: true, title, onclick: (_, row) => { selectAxis(drv, ax, row.closest("li").parentElement.previousElementSibling, true); markSelected(row); open(); } });
     n.firstChild.dataset.page = label.toLowerCase();
@@ -459,6 +458,7 @@ function showView(view) {
   }
   for (const idn of shown) {
     const tr = el("tr", "loading");
+    tr.dataset.idn = idn;                     // right-click: add to the oscilloscope
     S.rows[idn] = { tr, param: null };
     fillRow(idn, { idn, name: S.catalog.names[idn] || "" }, true);
     body.appendChild(tr);
@@ -637,7 +637,73 @@ $("prev").onclick = () => { S.view.page -= 1; showView(S.view); };
 $("next").onclick = () => { S.view.page += 1; showView(S.view); };
 $("reload-drives").onclick = () => loadDrives();
 $("drives-head").onclick = () => openDrives();
-$("scope-head").onclick = () => openScopePage();
+$("scope-head").onclick = () => openScopeWindow();
+
+// --- oscilloscope window (user 2026-11-08: the scope is global, in its own window) ------------------------------------
+
+const SCOPE_WINDOW = new URLSearchParams(location.search).get("view") === "scope";
+
+// open the oscilloscope window, or bring the open one to the front (a named window is reused, not reloaded)
+function openScopeWindow() {
+  const url = `${location.pathname}?view=scope&token=${encodeURIComponent(TOKEN)}`;
+  const w = window.open("", "de-scope");
+  if (!w) {
+    banner("The browser blocked the oscilloscope window: allow pop-ups for this page");
+    return;
+  }
+  let blank = true;
+  try { blank = !w.location.href || w.location.href === "about:blank"; } catch (e) { blank = false; }
+  if (blank) w.location.href = url;
+  w.focus();
+}
+
+// right-click a parameter of the selected axis (parameter lists, search results, page values): add it to the oscilloscope
+function closeCtxMenu() {
+  const m = $("ctx-menu");
+  if (m) m.remove();
+}
+
+document.addEventListener("contextmenu", (ev) => {
+  closeCtxMenu();
+  const row = ev.target.closest && ev.target.closest("[data-idn]");
+  if (SCOPE_WINDOW || !row || !S.sel || ev.target.closest("input, textarea")) return;
+  ev.preventDefault();
+  const { drive, sub } = S.sel;
+  const idn = row.dataset.idn.replace(/\.0\.0$/, "");
+  const menu = el("div", "ctx-menu");
+  menu.id = "ctx-menu";
+  menu.setAttribute("role", "menu");
+  const add = el("button", "ctx-item", `Add ${idn} to the oscilloscope`);
+  add.id = "ctx-scope-add";
+  add.setAttribute("role", "menuitem");
+  add.disabled = true;
+  add.title = "Checking the drive's oscilloscope signal list (P-0-0149) …";
+  const open = el("button", "ctx-item", "Open the oscilloscope window");
+  open.setAttribute("role", "menuitem");
+  open.onclick = () => { closeCtxMenu(); openScopeWindow(); };
+  menu.append(add, open);
+  document.body.appendChild(menu);
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.min(ev.clientX, innerWidth - r.width - 8) + "px";
+  menu.style.top = Math.min(ev.clientY, innerHeight - r.height - 8) + "px";
+  const a = scAllAxes().find((x) => scKey(x) === key(drive, sub));
+  scSignals(a).then((list) => {
+    if (list.includes(idn)) {
+      add.disabled = false;
+      add.title = "Writes the signal into the first free channel of this axis's oscilloscope (P-0-0023/0024/0147/0148)";
+    } else {
+      add.textContent = `${idn} can't be recorded`;
+      add.title = "The drive's oscilloscope only records the signals of its list P-0-0149";
+    }
+  }).catch((e) => { add.title = e.message; });
+  add.onclick = async () => {
+    closeCtxMenu();
+    try { banner(await scAddFromDrive(drive, sub, idn), true); } catch (e) { banner("Not added to the oscilloscope: " + e.message); }
+  };
+});
+document.addEventListener("click", (ev) => { if (!ev.target.closest || !ev.target.closest("#ctx-menu")) closeCtxMenu(); });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeCtxMenu(); });
+window.addEventListener("scroll", closeCtxMenu, true);
 $("drives-filter").oninput = () => renderDrives();
 
 // --- search -----------------------------------------------------------------------------------------
@@ -724,6 +790,14 @@ async function start() {
     banner("Parameter folders not loaded: " + e.message);
   }
   every(5000, pollState);
+  if (SCOPE_WINDOW) {                         // the oscilloscope on its own: no tree, no axis status bar
+    document.body.classList.add("scope-window");
+    document.title = "Oscilloscope · Drive Engineering";
+    document.querySelector("header h1").textContent = "Drive Engineering · Oscilloscope";
+    await loadDrives();
+    openScopePage();
+    return;
+  }
   await loadDrives();
   openDrives();
   every(S.config.status_ms, pollStatus);

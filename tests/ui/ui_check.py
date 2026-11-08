@@ -359,12 +359,37 @@ try:
     b.check(b.until("$('banner').textContent.startsWith('Loading ui-backup.par into set 0: done')", 15), "file loaded into the drive")
     b.shot("6c-backup")
 
-    # oscilloscope: its own page, several axes on one time axis (app/scope.py, www/scope.js)
-    tool("oscilloscope")
-    b.check(b.until("$('page-title').textContent === 'Oscilloscope' && $('scope-head').classList.contains('sel')"), "oscilloscope opens")
-    b.check(b.until(f"document.querySelectorAll('#sc-axes tr[data-axis]').length === 1 && document.querySelector('#sc-axes tr[data-axis=\"{XMD1}\"]')"),
-            "the axis it was opened from is added as the lead")
-    b.check(b.until("$('sc-start').disabled && $('sc-start').title.includes('at least one signal')"), "no signal: Start locked")
+    # oscilloscope: its own window, several axes on one time axis (app/scope.py, www/scope.js); the drives hold the setup
+    b.check(b.js("return !document.querySelector('.node[data-page=\"oscilloscope\"]')"), "no oscilloscope entry under the axes")
+    b.js(f"{axis(XMD1)}.click()")
+    b.until("$('st-axis').textContent.includes('XMD')")
+    b.set_value("#search", "S-0-00")
+    b.js("$('search').dispatchEvent(new Event('input'))")
+    ROW = "document.querySelector('#params-view tr[data-idn^=\"{0}\"]')"
+    def ctx(idn):
+        b.until(f"{ROW.format(idn)}", 10)
+        b.js(f"const r = {ROW.format(idn)}.getBoundingClientRect(); {ROW.format(idn)}.cells[1].dispatchEvent(new MouseEvent('contextmenu', {{clientX: r.left + 40, clientY: r.top + 5, bubbles: true, cancelable: true}}))")
+    ctx("S-0-0091")
+    b.check(b.until("$('ctx-scope-add')?.textContent === \"S-0-0091 can't be recorded\" && $('ctx-scope-add').disabled"), "right-click: S-0-0091 not in the signal list")
+    b.js("document.body.click()")
+    ctx("S-0-0040")
+    b.check(b.until("$('ctx-scope-add') && !$('ctx-scope-add').disabled && $('ctx-scope-add').textContent === 'Add S-0-0040 to the oscilloscope'"),
+            "right-click: Add S-0-0040 to the oscilloscope")
+    b.shot("6c2-scope-add")
+    b.click("#ctx-scope-add")
+    b.check(b.until("$('banner').textContent.startsWith('S-0-0040 added to channel 1')"), "written into channel 1 of the drive's oscilloscope")
+    b.check(b.until(f"fetch('api/v1/axes/{XMD1}/params?idns=P-0-0023', {{headers: {{Authorization: 'Bearer dev'}}}}).then(r => r.json()).then(p => window._p23 = p[0].value) && window._p23 === 'S-0-0040'"),
+            "P-0-0023 = S-0-0040 on the drive")
+    b.set_value("#search", "")
+    b.js("$('search').dispatchEvent(new Event('input'))")
+    def scope_window():
+        b.open(URL + "?view=scope&token=dev")
+        b.until("$('conn').classList.contains('ok') && $('page-title')?.textContent === 'Oscilloscope'", 10)
+    scope_window()
+    b.check(b.until("document.body.classList.contains('scope-window') && getComputedStyle($('tree')).display === 'none' && document.title.startsWith('Oscilloscope')"),
+            "oscilloscope in its own window, no tree")
+    b.check(b.until(f"document.querySelectorAll('#sc-axes tr[data-axis]').length === 1 && document.querySelector('#sc-axes tr[data-axis=\"{XMD1}\"] select[data-ch=\"1\"]')?.value === 'S-0-0040'"),
+            "the drive's channels fill the page")
     CH = "document.querySelector('#sc-axes tr[data-axis=\"{0}\"] select[data-ch=\"{1}\"]')"
     def channel(k, n, sig):
         b.until(f"{CH.format(k, n)}?.options.length > 3")
@@ -452,6 +477,16 @@ try:
     b.js("$('scope-open').click()")
     b.check(b.until("$('sc-caption').textContent.includes('Triggered after the lead') && document.querySelectorAll('#sc-table tbody tr').length === 3"),
             "saved recording opens")
+    scope_window()                                                      # opened again: everything from the drives
+    b.check(b.until(f"document.querySelectorAll('#sc-axes tr[data-axis]').length === 2 && {CH.format(XCS, 2)}?.value === 'S-0-0051' && $('sc-values').value === '60' && $('sc-after').value === '20' && $('sc-trig').value === 'manual'"),
+            "reopened: axes, channels and settings read from the drives")
+    b.js(f"document.querySelector('#sc-axes tr[data-axis=\"{XCS}\"] .icon-btn').click()")
+    b.check(b.until("document.querySelectorAll('#sc-axes tr[data-axis]').length === 1"), "axis removed")
+    scope_window()
+    b.check(b.until(f"document.querySelectorAll('#sc-axes tr[data-axis]').length === 1 && document.querySelector('#sc-axes tr[data-axis=\"{XMD1}\"]')"),
+            "removed axis: its channels are off on the drive")
+    b.open(URL + "?token=dev")
+    b.until(f"$('conn').classList.contains('ok') && {axis(XCS)}", 10)
     b.js(f"{axis(XCS)}.click()")
     b.check(b.until("$('st-om').classList.contains('on') && $('st-state').textContent === 'AF'"), "back on the XCS axis (AF, OM)")
 
@@ -542,6 +577,8 @@ try:
 
     # another motor in the encoder memory (XMD2, Ab): Re-read gives F2008, Clear error loads the new motor
     tool_on(XMD2, "commissioning")
+    b.until("[...document.querySelectorAll('.tab')].some(t => t.textContent === 'Step by step')")
+    b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Step by step').click()")   # the page was loaded again (oscilloscope)
     b.check(b.until("$('page-title').textContent.includes('Commissioning') && $('page-title').textContent.includes('XMD') && document.querySelector('.de-steplist li.on')?.textContent === '1. Motor detection'"),
             "commissioning on XMD2")
     b.check(b.until(f"{RESULT.format(BOX.format('Motor detection'))}.startsWith('Another motor')"), "XMD2: another motor than configured")

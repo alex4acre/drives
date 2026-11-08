@@ -357,6 +357,7 @@ function deValue({ idn, label, unit, readonly, enabled, prefix, hint, live }) {
   deUse(idn, live);
   const fixed = readonly || live;          // never editable here: plain text, not a box
   const tr = el("tr");
+  tr.dataset.idn = idn;                    // right-click: add to the oscilloscope
   const th = el("th", "", label);
   th.scope = "row";
   if (prefix) th.append(" ", el("span", "de-pm", prefix));   // "±": part of the label, so all values line up

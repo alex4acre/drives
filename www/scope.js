@@ -3,6 +3,10 @@
 // oscilloscope; the first axis (the lead) holds the trigger, the app triggers the others when the lead has triggered
 // (P-0-0136) and puts every trace on one time axis by the drives' trigger times (P-0-0035.0.1). The backend runs the
 // recording (app/scope.py: POST/GET/DELETE /scope, POST /scope/trigger, GET /scope/recording); this page sets it up,
+// in its own browser window (index.html?view=scope, user 2026-11-08). The drives hold the setup: the page reads every
+// axis's channels (P-0-0023/0024/0147/0148) when it opens and when its window gets the focus again, writes a changed
+// channel at once, and "Add to oscilloscope" (right-click a parameter in the main window, scAddFromDrive) writes the
+// signal into the axis's first free channel. Trigger and recording settings come from the lead's drive when the page opens.
 // shows its state and draws the result: every channel in one uPlot chart (www/lib/uplot, each channel its own scale, box
 // and wheel zoom, channels on/off), time 0 = the lead's trigger, cursors A and B with Δt, values and min/max/mean between
 // them, saved recordings.
@@ -53,23 +57,89 @@ async function scSignals(a) {
 // --- settings stay for this viewer (layout, signals), never needed ----------------------------------------------------
 
 function scSave() {
+  if (SCO.axes[0]) SCO.leadKey = scKey(SCO.axes[0]);
   try {
-    localStorage.setItem("de-scope", JSON.stringify({ axes: SCO.axes, trig: SCO.trig, dt_us: SCO.dt_us, values: SCO.values, after: SCO.after }));
+    localStorage.setItem("de-scope", JSON.stringify({ lead: SCO.leadKey, trig: SCO.trig, dt_us: SCO.dt_us, values: SCO.values, after: SCO.after }));
   } catch (e) { /* no storage */ }
 }
 
 function scLoad() {
   try {
     const s = JSON.parse(localStorage.getItem("de-scope") || "null");
-    if (s && Array.isArray(s.axes)) Object.assign(SCO, s);
+    if (!s) return;
+    for (const k of ["trig", "dt_us", "values", "after"]) if (s[k] !== undefined) SCO[k] = s[k];
+    SCO.leadKey = s.lead || (Array.isArray(s.axes) && s.axes[0] ? scKey(s.axes[0]) : null);
   } catch (e) { /* none */ }
-  const known = new Set(scAllAxes().map(scKey));
-  SCO.axes = SCO.axes.filter((a) => known.has(scKey(a)));
+}
+
+// --- the setup lives in the drives ---------------------------------------------------------------------------------
+
+const SC_SEL = ["P-0-0023", "P-0-0024", "P-0-0147", "P-0-0148"];             // signal of channel 1-4
+const SC_SETUP = ["P-0-0026", "P-0-0027", "P-0-0030", "P-0-0031", "P-0-0032", "P-0-0033"];   // trigger, level, edge, dt, values, after
+const scSig = (v) => { const m = String(v || "").match(/[SP]-\d-\d{4}(\.\d+\.\d+)?/); return m ? m[0].replace(/\.0\.0$/, "") : SC_OFF; };
+const scNum = (v) => {
+  const t = String(v === null || v === undefined ? "" : v).trim();
+  if (/^0b/i.test(t)) return parseInt(t.slice(2).replace(/\./g, ""), 2);
+  return parseFloat(t);
+};
+
+async function scAxisParams(a, idns) {
+  const ps = await api("GET", axisUrl(a.drive, a.sub) + "/params?idns=" + encodeURIComponent(idns.join(",")));
+  return Object.fromEntries(ps.map((p) => [p.idn.replace(/\.0\.0$/, ""), p.error ? null : p.value]));
+}
+
+// read every axis's channels; axes with a signal set join the page, axes on the page get their drive's signals.
+// full (page opened): also the lead's trigger and recording settings
+async function scReadDrives(full) {
+  const idns = full ? [...SC_SEL, ...SC_SETUP] : SC_SEL;
+  const res = await Promise.all(scAllAxes().map((a) => scAxisParams(a, idns).then((v) => ({ a, v }), (e) => ({ a, err: e.message }))));
+  for (const { a, v } of res) {
+    if (!v) continue;
+    const sigs = SC_SEL.map((i) => (v[i] === null ? SC_OFF : scSig(v[i])));
+    let cur = SCO.axes.find((x) => scKey(x) === scKey(a));
+    if (!cur && sigs.some((x) => x !== SC_OFF) && SCO.axes.length < 8) SCO.axes.push((cur = { ...a, signals: sigs }));
+    else if (cur) cur.signals = sigs;
+    if (cur) cur.setup = v;
+  }
+  const li = SCO.leadKey ? SCO.axes.findIndex((x) => scKey(x) === SCO.leadKey) : -1;
+  if (li > 0) SCO.axes.unshift(...SCO.axes.splice(li, 1));
+  const v = full && SCO.axes[0] && SCO.axes[0].setup;
+  if (v) {
+    const ts = scSig(v["P-0-0026"]);
+    if (ts !== SC_OFF && ts !== "P-0-0136") {
+      SCO.trig = { signal: ts, level: String(v["P-0-0027"] === null ? "0" : v["P-0-0027"]).trim() || "0", edge: (scNum(v["P-0-0030"]) & 7) || 1 };
+    } else SCO.trig = { ...SCO.trig, signal: "manual" };                 // P-0-0136 = the app's manual trigger
+    const dt = scNum(v["P-0-0031"]), n = scNum(v["P-0-0032"]), after = scNum(v["P-0-0033"]);
+    if (dt >= 125) SCO.dt_us = Math.round(dt);
+    if (n >= 2 && n <= 8192) SCO.values = Math.round(n);
+    if (after >= 0 && after < SCO.values) SCO.after = Math.round(after);
+  }
+  const bad = res.filter((r) => r.err);
+  if (bad.length) banner("Oscilloscope channels not read: " + bad.map((r) => `${r.a.label}: ${r.err}`).join("; "));
+}
+
+function scWriteChannel(a, c, sig) {
+  return api("PUT", axisUrl(a.drive, a.sub) + "/params/" + encodeURIComponent(SC_SEL[c] + ".0.0"), { value: sig });
+}
+
+// "Add to oscilloscope" in the main window: the signal goes into the axis's first free channel on the drive
+async function scAddFromDrive(drive, sub, idn) {
+  const a = scAllAxes().find((x) => scKey(x) === key(drive, sub));
+  if (!a) throw new Error("unknown axis");
+  const sig = idn.replace(/\.0\.0$/, "");
+  if (!(await scSignals(a)).includes(sig)) throw new Error(`${sig} can't be recorded: the drive's oscilloscope only takes the signals of its list P-0-0149`);
+  const v = await scAxisParams(a, SC_SEL);
+  const cur = SC_SEL.map((i) => (v[i] === null ? SC_OFF : scSig(v[i])));
+  if (cur.includes(sig)) return `${sig} is already on channel ${cur.indexOf(sig) + 1} of ${a.label}`;
+  const c = cur.indexOf(SC_OFF);
+  if (c < 0) throw new Error(`all 4 channels of ${a.label} are in use: free one in the oscilloscope window`);
+  await scWriteChannel(a, c, sig);
+  return `${sig} added to channel ${c + 1} of ${a.label}: open the Oscilloscope window to record it`;
 }
 
 // --- page --------------------------------------------------------------------------------------------------------------
 
-function openScopePage(pre) {
+function openScopePage() {
   resetPage();
   deReset();
   DE.page = "multiscope";
@@ -77,12 +147,8 @@ function openScopePage(pre) {
   document.querySelectorAll(".tree .node.sel").forEach((n) => { if (!n.dataset.axis) n.classList.remove("sel"); });
   $("drives-head").classList.remove("sel");
   $("scope-head").classList.add("sel");
-  pageHead("Oscilloscope", "The drives' own oscilloscopes, several drives on one time axis. The first axis (lead) holds the trigger; the app triggers the others when it fires and lines the traces up by the drives' trigger times.");
-  if (!SCO.axes.length && !SCO._loaded) { scLoad(); SCO._loaded = true; }
-  if (pre && !SCO.axes.some((a) => scKey(a) === key(pre.drive, pre.sub))) {
-    const a = scAllAxes().find((x) => scKey(x) === key(pre.drive, pre.sub));
-    if (a) SCO.axes.push({ ...a, signals: [SC_OFF, SC_OFF, SC_OFF, SC_OFF] });
-  }
+  pageHead("Oscilloscope", "The drives' own oscilloscopes, several drives on one time axis. The first axis (lead) holds the trigger; the app triggers the others when it fires and lines the traces up by the drives' trigger times. The channels are read from the drives and written to them at once; right-click a parameter in the main window to add it.");
+  if (!SCO._loaded) { scLoad(); SCO._loaded = true; }
   const gen = (SCO.gen += 1);
   const body = $("page-body");
   body.replaceChildren();
@@ -271,8 +337,14 @@ function openScopePage(pre) {
   boxes.forEach(deOpenBox);
   body.appendChild(deGrid(...boxes));
 
-  SCO.ui = { addSel, addBtn, trigSel, level, start, stop, trigNow, state, axState, dur, before };
+  SCO.ui = { addSel, addBtn, trigSel, level, edges, start, stop, trigNow, state, axState, dur, before };
   scAxesTable(gen);
+  scReadDrives(true).then(() => { if (gen === SCO.gen) { scFillSetup(); scAxesTable(gen); } });
+  // channels added from the main window: read them again when this window gets the focus back
+  window.onfocus = () => {
+    if (gen !== SCO.gen || !$("sc-start") || SC_RUNNING.includes(SCO.job.state)) return;
+    scReadDrives(false).then(() => { if (gen === SCO.gen) scAxesTable(gen); });
+  };
   refreshRecs();
   scDraw();
   scPoll(gen, true);
@@ -280,6 +352,16 @@ function openScopePage(pre) {
     const box = $("scope-chart");
     if (box && SCO.plot) SCO.plot.setSize({ width: Math.max(320, box.clientWidth), height: SC_H });
   };
+}
+
+// the trigger and recording settings read from the lead's drive into the page
+function scFillSetup() {
+  const u = SCO.ui;
+  for (const [id, k] of [["sc-dt", "dt_us"], ["sc-values", "values"], ["sc-after", "after"]]) { const i = $(id); if (i) i.value = String(SCO[k]); }
+  u.level.value = SCO.trig.level;
+  u.edges.querySelectorAll("input").forEach((x) => { x.checked = !!(SCO.trig.edge & x.dataset.bit); });
+  scTrigOptions();
+  scUpdate();
 }
 
 // label | control | unit (the layout of every page)
@@ -337,16 +419,41 @@ async function scAxesTable(gen) {
       const o = el("option", "", sig === SC_OFF ? "– off –" : sig);
       o.value = sig;
       s.appendChild(o);
-      s.onchange = () => { a.signals[c] = s.value; scSave(); scUpdate(); };
+      s.onchange = async () => {                                   // the drive holds the setup: write at once
+        const old = a.signals[c];
+        a.signals[c] = s.value;
+        s.disabled = true;
+        try {
+          await scWriteChannel(a, c, s.value);
+        } catch (e) {
+          a.signals[c] = old;
+          s.value = old;
+          banner(`${a.label}: channel ${c + 1} not written: ${e.message}`);
+        }
+        s.disabled = false;
+        if (c === 0 || i === 0) scTrigOptions();
+        scSave();
+        scUpdate();
+      };
       const td = el("td");
       td.appendChild(s);
       r.appendChild(td);
       return s;
     });
     const rm = el("button", "icon-btn", "×");
-    rm.title = "Remove this axis from the scope";
+    rm.title = "Remove this axis from the scope: its channels are switched off on the drive";
     rm.setAttribute("aria-label", "Remove " + a.label);
-    rm.onclick = () => { SCO.axes.splice(i, 1); scSave(); scAxesTable(gen); };
+    rm.onclick = async () => {
+      try {
+        for (const [c, sig] of a.signals.entries()) if (sig !== SC_OFF) await scWriteChannel(a, c, SC_OFF);
+      } catch (e) {
+        banner(`${a.label}: channels not switched off: ${e.message}`);
+        return;
+      }
+      SCO.axes.splice(SCO.axes.indexOf(a), 1);
+      scSave();
+      scAxesTable(gen);
+    };
     const tdRm = el("td");
     tdRm.appendChild(rm);
     r.appendChild(tdRm);
