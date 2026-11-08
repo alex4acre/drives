@@ -227,6 +227,15 @@ class MotorDetectionTest(unittest.TestCase):
         self.core.clear_error("", *XMD2)
         self.assertEqual(self.rd(XMD2, "S-0-0141"), self.rd(XMD2, "S-0-1300.20.4"))
 
+    def test_scan_encoder_runs_cm_pm_om(self):
+        xmd1 = ("XMD-7260207098639", "subdevice-0")
+        self.assertEqual((self.rd(xmd1, "P-0-0077"), self.rd(xmd1, "S-0-0602.2.1")), ("10", "65535"))
+        r = self.core.scan_encoder("", *xmd1)
+        self.assertEqual([s["mode"] for s in r["steps"]], ["CM", "PM", "OM"])
+        self.assertEqual(r["result"], "done")
+        with self.assertRaises(ValueError):
+            self.core.scan_encoder("", *XCS)                              # AF
+
     def test_reread_refused_while_enabled(self):
         with self.assertRaises(ValueError):
             self.core.reread_motor("", *XCS)                              # AF

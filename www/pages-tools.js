@@ -10,7 +10,12 @@
 //            motors with encoder memory set bits 0, 2, 3 themselves
 //   S-0-0147 homing: 0 direction (0 positive, 1 negative), 3 encoder (0 encoder 1, 1 encoder 2)
 //   S-0-0403 position status: 0 reference encoder, 1 motor encoder, 2 external encoder homed
-// Motor detection (first step): P-0-4014 bit 10 = the motor has an encoder data memory. The drive then loads motor,
+// Motor encoder (first step, user 2026-11-08: critical, the motor data can only be read through it): P-0-0077 =
+//   interface of encoder 1 / motor encoder (10 XG20 onboard, 2 XG21 optional, 0 none); S-0-0602.10.1 / S-0-0602.2.1 =
+//   encoder type on XG20 / XG21 (65535 encoder scan: the drive detects HIPERFACE, ACURO link, EnDat 2.2, MSM and
+//   ctrlX SENSE at boot and on CM -> PM; 112 ctrlX SENSE, 105 ACURO link, 106 EnDat 2.2 ...). Writable in CM/PM.
+//   Scan encoder = CM, PM, OM (app/core.py scan_encoder). XCS2 on .22: P-0-0077 10, S-0-0602.10.1 112, MS2S02.
+// Motor detection (second step): P-0-4014 bit 10 = the motor has an encoder data memory. The drive then loads motor,
 //   motor encoder and brake data itself at boot and every time it enters OM (phase 4); rows it sets are tagged
 //   "motor memory" and locked unless "Edit motor-memory values" is on, the Motor step is skipped. S-0-1300.20.4 =
 //   motor in the memory, S-0-0141 = motor the parameters are for (they differ: F2008, clearing it runs C0700 unless
@@ -184,7 +189,49 @@ const motorValues = () => deAction("Load controller values (C0700)", "/load-defa
   () => `Load controller values sets the current, velocity and position loop of ${S.sel.label} to the motor's defaults from its encoder memory.\n\nYour tuned gains are lost. Load now?`,
   () => motorMem() === true, "Only for motors with an encoder data memory");
 
+// motor encoder: interface (P-0-0077) and encoder type per interface (S-0-0602.<interface>.1), reference book R911425449
+const ENC_IF = [[10, "XG20 (onboard)"], [2, "XG21 (optional)"], [0, "No interface"]];
+// short names (they fit the select); S-0-0602.2.1 in the reference book has the full ones
+const ENC_TYPES = [[65535, "Encoder scan"], [112, "ctrlX SENSE"], [105, "ACURO link"], [106, "EnDat 2.2"], [4, "Sine + HIPERFACE"],
+  [6, "Sine + EnDat 2.1"], [109, "MSM motor encoder"], [2, "Sine 1 Vpp"], [5, "Square-wave TTL"], [10, "Resolver"],
+  [26, "Sine + SSI"], [107, "SSI"], [1000, "Virtual encoder"], [0, "No encoder"]];
+const encName = (list, v) => (list.find(([x]) => x === v) || [v, `Other (${v})`])[1];
+// the select's choices; a value the list doesn't know is shown as "Other"
+const encOpts = (list, idn) => () => {
+  const cur = deWord(idn);
+  const out = list.map(([bits, label]) => ({ bits, label }));
+  if (cur !== null && !list.some(([x]) => x === cur)) out.push({ bits: cur, label: `Other (${cur})` });
+  return out;
+};
+function encoderResult() {
+  const itf = deWord("P-0-0077");
+  if (itf === 0) return ["No interface for the motor encoder: the drive can't read the motor's data", "bad"];
+  const typeIdn = itf === 2 ? "S-0-0602.2.1" : "S-0-0602.10.1";
+  const t = deWord(typeIdn);
+  const where = encName(ENC_IF, itf);
+  if (t === 0) return [`${where}: “No encoder”: set the encoder type or Encoder scan`, "bad"];
+  if (t === 65535) return [`${where}: encoder scan: the drive detects the encoder when it starts and on CM → PM`, "warn"];
+  return [`${where}: ${encName(ENC_TYPES, t)}`, "good"];
+}
+const scanEncoder = () => deAction("Scan encoder (CM → PM → OM)", "/scan-encoder", undefined,
+  "Switches to CM, PM and OM (S-0-0420, P-0-0504, S-0-0422): CM → PM scans the encoder interfaces, entering OM reads the motor's encoder memory",
+  () => `Scan encoder switches ${S.sel.label} to CM, PM and back to OM: the drive detects the encoder and reads the motor's data memory again.\n\nThe control (master communication) sees the mode changes. Scan now?`,
+  () => { const st = axisSt(); return !!st.online && st.state !== "AF" && st.state !== "AH"; },
+  () => { const st = axisSt(); return st.online ? `Not while drive enable is on (${st.state}): switch it off first` : "Axis not readable"; });
+
 const COMM_STEPS = [
+  { id: "encoder", title: "Motor encoder", hint: "Where the motor encoder is connected and which type it is: the drive reads the motor's data through it",
+    box: () => { deUse(["S-0-1300.20.4"], true); return gb("Motor encoder", { note: "Set this first: the drive reads a Rexroth motor's data (motor, encoder, brake) from the encoder's data memory, so the interface (P-0-0077) and the encoder type on it must be right. “Encoder scan” detects HIPERFACE, ACURO link, EnDat 2.2, MSM and ctrlX SENSE encoders. Changeable in CM or PM; then Scan encoder." },
+      deSelect({ idns: ["P-0-0077"], mask: 0xFFFF, options: encOpts(ENC_IF, "P-0-0077"), label: "Interface of the motor encoder",
+        hint: "P-0-0077: the interface encoder 1 (motor encoder) is evaluated on; CM/PM only" }),
+      deSelect({ idns: ["S-0-0602.10.1"], mask: 0xFFFF, options: encOpts(ENC_TYPES, "S-0-0602.10.1"), label: "Encoder type on XG20 (onboard)",
+        hint: "S-0-0602.10.1: encoder type on the onboard interface XG20; CM/PM only" }),
+      deSelect({ idns: ["S-0-0602.2.1"], mask: 0xFFFF, options: encOpts(ENC_TYPES, "S-0-0602.2.1"), label: "Encoder type on XG21 (optional)",
+        hint: "S-0-0602.2.1: encoder type on the optional interface XG21; CM/PM only" }),
+      deOut({ label: "Motor encoder", idns: ["P-0-0077", "S-0-0602.10.1", "S-0-0602.2.1"], fn: encoderResult,
+        hint: "The encoder type on the interface P-0-0077 points to" }),
+      deValue({ idn: "S-0-1300.20.4", label: "Motor in the encoder memory", readonly: true }),
+      tRow("Scan", scanEncoder(), "Detect the encoder and read the motor's data again")); } },
   { id: "detect", title: "Motor detection", hint: "Does the motor bring its own data (encoder data memory)? Decides which steps follow",
     box: () => { deUse(["S-0-0095", "S-0-0141", "S-0-1300.20.4"], true); return gb("Motor detection", { note: "Rexroth motors with an encoder data memory (MS2N, MS2S, MSK, …) bring their motor, motor encoder and brake data: the drive reads it when it starts and every time it enters OM. Then the Motor step is skipped and those values are locked. Third-party motors and motors without memory need the Motor and Holding brake steps." },
       ...statusRows("P-0-4014", [[0x400, "Encoder data memory"]], { on: "Available", off: "Not available", live: false }),

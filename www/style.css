@@ -101,7 +101,7 @@ input { border-radius: 0; }
 .mode.on, .mode.on:disabled { background: var(--accent); color: #fff; cursor: default; opacity: 1; }
 
 /* --- layout ------------------------------------------------------------------------------------- */
-.layout { flex: 1; display: grid; grid-template-columns: 320px 1fr; min-height: 0; }
+.layout { flex: 1; display: grid; grid-template-columns: 320px minmax(0, 1fr) auto; min-height: 0; }
 .tree { background: var(--card); border-right: 1px solid var(--line); overflow: auto; }
 .tree-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -319,7 +319,7 @@ table.de-conn tbody tr[onclick], #bk-files tbody tr { cursor: pointer; }
 .scope-table caption { text-align: left; color: var(--muted); padding: 4px 0; caption-side: top; }
 
 /* oscilloscope window (index.html?view=scope): no tree, no axis status bar */
-body.scope-window .tree, body.scope-window #statusbar { display: none !important; }
+body.scope-window .tree, body.scope-window #statusbar, body.scope-window .watch { display: none !important; }
 body.scope-window .layout { grid-template-columns: 1fr; }
 /* right-click menu: add a parameter to the oscilloscope */
 .ctx-menu { position: fixed; z-index: 1000; background: var(--card); border: 1px solid var(--line); border-radius: 4px;
@@ -327,3 +327,23 @@ body.scope-window .layout { grid-template-columns: 1fr; }
 .ctx-item { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 7px 14px; font: inherit; color: var(--text); cursor: pointer; }
 .ctx-item:hover:not(:disabled) { background: var(--hover); }
 .ctx-item:disabled { color: var(--muted); cursor: default; }
+
+/* watchlist panel (www/watch.js): open 380 px, closed a 40 px strip with the title upright */
+.watch { width: 380px; background: var(--card); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.watch-head { display: flex; align-items: center; gap: 6px; padding: 6px 10px 6px 4px; border-bottom: 1px solid var(--line); }
+.watch-title { flex: 1; font-size: 15px; font-weight: 500; margin: 0; white-space: nowrap; }
+.watch-body { flex: 1; overflow: auto; }
+.watch-toggle svg { transition: transform .15s; }
+.watch:not(.open) { width: 40px; }
+.watch:not(.open) .watch-head { flex-direction: column; padding: 6px 0; border-bottom: 0; }
+.watch:not(.open) .watch-toggle svg { transform: rotate(180deg); }
+.watch:not(.open) .watch-title { writing-mode: vertical-rl; padding-top: 8px; }
+.watch:not(.open) .watch-body, .watch:not(.open) #watch-clear { display: none; }
+.watch-table { width: 100%; border-collapse: collapse; }
+.watch-table td, .watch-table th { padding: 4px 6px; border-bottom: 1px solid var(--row); text-align: left; vertical-align: middle; }
+.watch-axis th { background: var(--hover); font-weight: 500; font-size: 12px; }
+.watch-name { font-weight: normal; width: 40%; }
+.watch-name .mono { font-size: 12px; }
+.watch-sub { display: block; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+.watch-val .de-box, .watch-val .de-out { width: 100%; min-width: 0; box-sizing: border-box; }
+.watch-unit { color: var(--muted); font-size: 12px; white-space: nowrap; }

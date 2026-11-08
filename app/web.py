@@ -15,6 +15,7 @@ static files and the active configuration's load/save hooks: app/framework/web.p
   POST /axes/<drive>/<sub>/clear-error            C0500 (S-0-0099)
   POST /axes/<drive>/<sub>/load-defaults          {"kind": motor|factory} P-0-4090 + S-0-0262 (C0700 / C0750)
   POST /axes/<drive>/<sub>/reread-motor           PM then OM: the drive reads the motor's encoder memory again
+  POST /axes/<drive>/<sub>/scan-encoder           CM, PM, OM: encoder scan (CM -> PM), then the motor's encoder memory
   GET  /axes/<drive>/<sub>/search?q=              IDNs matching IDN, name or last read value
   GET/POST/DELETE /axes/<drive>/<sub>/read-all    status / start / cancel reading all parameters in the background
   GET  /parfiles                                  parameter files in DRIVE Connect's folder (active configuration)
@@ -53,6 +54,7 @@ class RequestHandler(ApiHandler):
         ("POST", AXIS + r"/clear-error", "post_clear_error"),
         ("POST", AXIS + r"/load-defaults", "post_load_defaults"),
         ("POST", AXIS + r"/reread-motor", "post_reread_motor"),
+        ("POST", AXIS + r"/scan-encoder", "post_scan_encoder"),
         ("GET", AXIS + r"/search", "get_search"),
         ("GET", AXIS + r"/read-all", "get_read_all"),
         ("POST", AXIS + r"/read-all", "post_read_all"),
@@ -113,6 +115,9 @@ class RequestHandler(ApiHandler):
 
     def post_reread_motor(self, drv, sub):
         self.send_json(200, core.reread_motor(self.token(), drv, sub))
+
+    def post_scan_encoder(self, drv, sub):
+        self.send_json(200, core.scan_encoder(self.token(), drv, sub))
 
     def get_search(self, drv, sub):
         self.send_json(200, core.search(self.token(), drv, sub, self.q("q")))

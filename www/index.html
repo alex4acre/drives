@@ -120,6 +120,18 @@
         </div>
       </div>
     </section>
+
+    <!-- watchlist (www/watch.js): parameters of any axis, added by right-click -->
+    <aside id="watch" class="watch" aria-label="Watchlist">
+      <div class="watch-head">
+        <button id="watch-toggle" class="icon-btn watch-toggle" aria-expanded="false" aria-controls="watch-body" title="Show the watchlist">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6z"/></svg>
+        </button>
+        <h2 class="watch-title" title="Parameters of any axis: right-click a parameter and choose “Add to watchlist”">Watchlist <span id="watch-count"></span></h2>
+        <button id="watch-clear" class="linkbtn" title="Remove every parameter from the watchlist">Clear</button>
+      </div>
+      <div id="watch-body" class="watch-body"></div>
+    </aside>
   </div>
 
   <script src="framework/ctrlx.js"></script>
@@ -130,6 +142,7 @@
   <script src="pages-tools.js"></script>
   <script src="lib/uplot/uPlot.iife.min.js"></script>
   <script src="scope.js"></script>
+  <script src="watch.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

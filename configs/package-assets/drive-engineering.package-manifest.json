@@ -27,6 +27,13 @@
             "link": "/drive-engineering/?token=${bearertoken}",
             "target": "embedded",
             "items": []
+          },
+          {
+            "id": "drive-engineering-scope",
+            "title": "Oscilloscope",
+            "link": "/drive-engineering/?view=scope&token=${bearertoken}",
+            "target": "_blank",
+            "items": []
           }
         ]
       }

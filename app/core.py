@@ -347,11 +347,20 @@ class Core:
     def reread_motor(self, token, drive, sub) -> dict:
         """Switch to PM and back to OM: on the way into OM (phase 4) the drive reads the motor's encoder memory again
         (P-0-4014 in the reference book). Refused while drive enable is on."""
+        return self._modes(token, drive, sub, ("PM", "OM"))
+
+    def scan_encoder(self, token, drive, sub) -> dict:
+        """CM, PM, OM: going from CM to PM the drive scans its encoder interfaces (S-0-0602.x.1 = 65535 "encoder scan"
+        detects HIPERFACE, ACURO link, EnDat 2.2, MSM and ctrlX SENSE encoders), entering OM it reads the motor's
+        encoder memory. Refused while drive enable is on."""
+        return self._modes(token, drive, sub, ("CM", "PM", "OM"))
+
+    def _modes(self, token, drive, sub, modes) -> dict:
         st = self.status(token, drive, sub)
         if st["state"] in ("AF", "AH"):
             raise ValueError(f"drive enable is on ({st['state']}): switch it off first")
         steps = []
-        for mode in ("PM", "OM"):
+        for mode in modes:
             r = self.run_command(token, drive, sub, d.MODE_COMMANDS[mode])
             steps.append(dict(r, mode=mode))
             if r["result"] != "done":
@@ -359,7 +368,7 @@ class Core:
         with self.axis(drive, sub).lock:
             self.axis(drive, sub).params.clear()
         last = steps[-1]
-        return {"result": last["result"] if len(steps) == 2 else "failed in " + last["mode"],
+        return {"result": last["result"] if len(steps) == len(modes) else "failed in " + last["mode"],
                 "steps": steps, "diagnosis": last["diagnosis"]}
 
     # --- search --------------------------------------------------------------------------------------------

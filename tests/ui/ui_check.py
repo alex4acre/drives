@@ -265,9 +265,14 @@ try:
         b.js(f"const f = {BOX.format(title)}; if (f.classList.contains('folded')) f.querySelector('.gb-fold').click()")
     tool("commissioning")
     b.check(b.until("$('page-title').textContent.startsWith('Commissioning')"), "commissioning opens")
-    b.check(b.js("return document.querySelectorAll('#page-body fieldset.gb').length === 11"), "commissioning: 11 sections")
-    b.check(b.js("return document.querySelector('#page-body fieldset.gb .gb-fold').textContent === 'Motor detection'"),
-            "motor detection comes first")
+    b.check(b.js("return document.querySelectorAll('#page-body fieldset.gb').length === 12"), "commissioning: 12 sections")
+    b.check(b.js("return [...document.querySelectorAll('#page-body fieldset.gb .gb-fold')].slice(0, 2).map(x => x.textContent).join('|') === 'Motor encoder|Motor detection'"),
+            "motor encoder comes first, then motor detection")
+    unfold("Motor encoder")
+    ENC = "[...{0}.querySelectorAll('tr')].find(r => r.querySelector('th')?.textContent === 'Motor encoder')?.querySelector('output').textContent"
+    b.check(b.until(f"{ENC.format(BOX.format('Motor encoder'))}?.startsWith('XG20 (onboard): encoder scan')"), "XMD1: encoder scan on XG20")
+    b.check(b.js(f"return [...{BOX.format('Motor encoder')}.querySelectorAll('select')].map(x => x.value).join('|') === '10|65535|65535'"),
+            "interface XG20, encoder scan on both interfaces")
     unfold("Motor detection")
     RESULT = "[...{0}.querySelectorAll('tr')].find(r => r.querySelector('th').textContent.startsWith('Result')).querySelector('output').textContent"
     b.check(b.until(f"{RESULT.format(BOX.format('Motor detection'))}.startsWith('No encoder memory')"),
@@ -282,12 +287,14 @@ try:
     layout(b, "commissioning")
     b.shot("6a-commissioning")
     b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Step by step').click()")
-    b.check(b.until("document.querySelectorAll('.de-steplist li').length === 11 && document.querySelectorAll('#page-body fieldset.gb').length === 1"),
+    b.check(b.until("document.querySelectorAll('.de-steplist li').length === 12 && document.querySelectorAll('#page-body fieldset.gb').length === 1"),
             "step by step: one section at a time")
-    b.check(b.js(f"return !{BOX.format('Motor detection')}.classList.contains('folded')"), "the step's box is open")
+    b.check(b.js(f"return !{BOX.format('Motor encoder')}.classList.contains('folded')"), "step 1 is the motor encoder, box open")
     NEXT = "[...document.querySelectorAll('.de-stepbar button')].find(x => x.textContent.startsWith('Next')).click()"
     b.js(NEXT)
-    b.check(b.until("document.querySelector('.de-steplist li.on')?.textContent === '2. Start'"), "next step: Start")
+    b.check(b.until("document.querySelector('.de-steplist li.on')?.textContent === '2. Motor detection'"), "next step: Motor detection")
+    b.js(NEXT)
+    b.check(b.until("document.querySelector('.de-steplist li.on')?.textContent === '3. Start'"), "next step: Start")
     FACTORY = "[...document.querySelectorAll('#page-body button')].find(x => x.textContent.startsWith('Load factory settings'))"
     b.check(b.until(f"{FACTORY}.disabled"), "factory settings locked outside CM (XMD1 is in PM)")
     b.js("$('st-cm').click()")
@@ -301,7 +308,7 @@ try:
     b.js("$('st-pm').click()")
     b.check(b.until("$('st-pm').classList.contains('on')", 10), "back to PM")
     b.js(NEXT)
-    b.check(b.until("document.querySelector('.de-steplist li.on')?.textContent === '3. Motor'"), "no encoder memory: the Motor step follows")
+    b.check(b.until("document.querySelector('.de-steplist li.on')?.textContent === '4. Motor'"), "no encoder memory: the Motor step follows")
     layout(b, "commissioning step")
 
     # motor with encoder memory (XCS, AF): Motor is skipped, its values locked, Re-read refused while enabled
@@ -312,7 +319,13 @@ try:
     STEP = "[...document.querySelectorAll('.de-steplist button')].find(x => x.textContent === '{0}').click()"
     tool_on(XCS, "commissioning")
     b.check(b.until("$('page-title').textContent.includes('Commissioning') && $('page-title').textContent.includes('XCS')"), "commissioning on the XCS")
-    b.js(STEP.format("1. Motor detection"))
+    b.js(STEP.format("1. Motor encoder"))
+    b.check(b.until(f"{ENC.format(BOX.format('Motor encoder'))}?.startsWith('XG20 (onboard): ctrlX SENSE')"), "XCS: ctrlX SENSE on XG20")
+    SCAN = "[...document.querySelectorAll('#page-body button')].find(x => x.textContent.startsWith('Scan encoder'))"
+    b.check(b.until(f"{SCAN}.disabled && {SCAN}.title.includes('drive enable')"), "scan refused while drive enable is on")
+    b.check(b.js(f"return [...{BOX.format('Motor encoder')}.querySelectorAll('select')].every(x => x.disabled)"), "encoder settings locked in OM")
+    b.shot("6a2-motor-encoder")
+    b.js(STEP.format("2. Motor detection"))
     b.check(b.until(f"{RESULT.format(BOX.format('Motor detection'))}.startsWith('Loaded from the motor')"),
             "XCS: motor data loaded from the encoder memory")
     REREAD = "[...document.querySelectorAll('#page-body button')].find(x => x.textContent.startsWith('Re-read motor'))"
@@ -320,21 +333,21 @@ try:
     b.check(b.until(f"{REREAD}.disabled && {REREAD}.title.includes('drive enable')"), "re-read refused while drive enable is on")
     b.check(b.js(f"return !{MOTORVAL}.disabled"), "controller values from the motor can be loaded")
     b.shot("6f-motor-detection")
-    b.js(STEP.format("2. Start"))
-    b.until("document.querySelector('.de-steplist li.on')?.textContent === '2. Start'")
-    b.check(b.until("document.querySelectorAll('.de-steplist li')[2].classList.contains('skip')"), "the Motor step is marked as skipped")
+    b.js(STEP.format("3. Start"))
+    b.until("document.querySelector('.de-steplist li.on')?.textContent === '3. Start'")
+    b.check(b.until("document.querySelectorAll('.de-steplist li')[3].classList.contains('skip')"), "the Motor step is marked as skipped")
     b.js(NEXT)
-    b.check(b.until("document.querySelector('.de-steplist li.on')?.textContent === '4. Holding brake'"), "Next skips the Motor step")
+    b.check(b.until("document.querySelector('.de-steplist li.on')?.textContent === '5. Holding brake'"), "Next skips the Motor step")
     b.check(b.until(f"{BOX.format('Holding brake')}.querySelector('.de-tag.mem:not([hidden])')"), "brake rows tagged 'motor memory'")
-    b.js(STEP.format("8. Control loops"))
+    b.js(STEP.format("9. Control loops"))
     CUR = f"{BOX.format('Control loops')}.querySelector('input.de-box')"
     b.check(b.until(f"{CUR} && {CUR}.readOnly && {CUR}.title.includes('encoder data memory')"), "current loop locked (from the motor)")
-    b.js(STEP.format("1. Motor detection"))
+    b.js(STEP.format("2. Motor detection"))
     b.until("$('mem-edit') && !$('mem-edit').disabled")
     b.js("$('mem-edit').click()")
-    b.js(STEP.format("8. Control loops"))
+    b.js(STEP.format("9. Control loops"))
     b.check(b.until(f"{CUR} && !{CUR}.title.includes('encoder data memory')"), "Edit motor-memory values unlocks it")
-    b.js(STEP.format("1. Motor detection"))
+    b.js(STEP.format("2. Motor detection"))
     b.until("$('mem-edit') && !$('mem-edit').disabled && $('mem-edit').checked")
     b.js("$('mem-edit').click()")
     b.check(b.until("!$('mem-edit').checked"), "and locks it again")
@@ -380,13 +393,33 @@ try:
     b.check(b.until("$('banner').textContent.startsWith('S-0-0040 added to channel 1')"), "written into channel 1 of the drive's oscilloscope")
     b.check(b.until(f"fetch('api/v1/axes/{XMD1}/params?idns=P-0-0023', {{headers: {{Authorization: 'Bearer dev'}}}}).then(r => r.json()).then(p => window._p23 = p[0].value) && window._p23 === 'S-0-0040'"),
             "P-0-0023 = S-0-0040 on the drive")
+    # watchlist: right-click "Add to watchlist", live values, edit in place, kept in the browser
+    b.check(b.js("return !$('watch').classList.contains('open') && $('watch-body').textContent.includes('Empty')"), "watchlist: empty and folded")
+    for idn in ("S-0-0040", "S-0-0091"):
+        ctx(idn)
+        b.until("$('ctx-watch-add')")
+        b.click("#ctx-watch-add")
+    b.check(b.until("document.querySelectorAll('#watch-body tr[data-w]').length === 2 && $('watch-count').textContent === '(2)'"), "two parameters in the watchlist")
+    WROW = "document.querySelector('#watch-body tr[data-w$=\"/{0}.0.0\"]')"
+    b.check(b.until(f"{WROW.format('S-0-0040')}.querySelector('output')?.textContent.length > 0 && {WROW.format('S-0-0040')}.querySelector('output').textContent !== '…'"),
+            "read-only value shown")
+    b.check(b.until(f"{WROW.format('S-0-0091')}.querySelector('input')?.value"), "writable value in a box")
+    b.js(f"const i = {WROW.format('S-0-0091')}.querySelector('input'); i.id = 'w91'")
+    b.set_value("#w91", "1500.0000")
+    enter(b, "#w91")
+    b.check(b.until("$('banner').textContent.startsWith('S-0-0091 written: 1500')"), "watchlist: Enter writes")
+    b.shot("6c3-watchlist")
+    b.click("#watch-toggle")
+    b.check(b.until("!$('watch').classList.contains('open') && $('watch').getBoundingClientRect().width < 50"), "watchlist folds to a strip")
+    b.click("#watch-toggle")
+    b.check(b.until("$('watch').classList.contains('open')"), "and opens again")
     b.set_value("#search", "")
     b.js("$('search').dispatchEvent(new Event('input'))")
     def scope_window():
         b.open(URL + "?view=scope&token=dev")
         b.until("$('conn').classList.contains('ok') && $('page-title')?.textContent === 'Oscilloscope'", 10)
     scope_window()
-    b.check(b.until("document.body.classList.contains('scope-window') && getComputedStyle($('tree')).display === 'none' && document.title.startsWith('Oscilloscope')"),
+    b.check(b.until("document.body.classList.contains('scope-window') && getComputedStyle($('tree')).display === 'none' && getComputedStyle($('watch')).display === 'none' && document.title.startsWith('Oscilloscope')"),
             "oscilloscope in its own window, no tree")
     b.check(b.until(f"document.querySelectorAll('#sc-axes tr[data-axis]').length === 1 && document.querySelector('#sc-axes tr[data-axis=\"{XMD1}\"] select[data-ch=\"1\"]')?.value === 'S-0-0040'"),
             "the drive's channels fill the page")
@@ -487,6 +520,8 @@ try:
             "removed axis: its channels are off on the drive")
     b.open(URL + "?token=dev")
     b.until(f"$('conn').classList.contains('ok') && {axis(XCS)}", 10)
+    b.check(b.until("document.querySelectorAll('#watch-body tr[data-w]').length === 2"), "watchlist kept in the browser")
+    b.check(b.js("return getComputedStyle($('watch')).display !== 'none'"), "watchlist only in the main window")
     b.js(f"{axis(XCS)}.click()")
     b.check(b.until("$('st-om').classList.contains('on') && $('st-state').textContent === 'AF'"), "back on the XCS axis (AF, OM)")
 
@@ -579,8 +614,9 @@ try:
     tool_on(XMD2, "commissioning")
     b.until("[...document.querySelectorAll('.tab')].some(t => t.textContent === 'Step by step')")
     b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Step by step').click()")   # the page was loaded again (oscilloscope)
-    b.check(b.until("$('page-title').textContent.includes('Commissioning') && $('page-title').textContent.includes('XMD') && document.querySelector('.de-steplist li.on')?.textContent === '1. Motor detection'"),
+    b.check(b.until("$('page-title').textContent.includes('Commissioning') && $('page-title').textContent.includes('XMD') && document.querySelector('.de-steplist li.on')?.textContent === '1. Motor encoder'"),
             "commissioning on XMD2")
+    b.js(STEP.format("2. Motor detection"))
     b.check(b.until(f"{RESULT.format(BOX.format('Motor detection'))}.startsWith('Another motor')"), "XMD2: another motor than configured")
     b.check(b.until("$('mem-edit') && !$('mem-edit').checked"), "the unlock belongs to one axis")
     b.check(b.until(f"!{REREAD}.disabled"), "re-read possible with drive enable off")
@@ -591,9 +627,15 @@ try:
     b.js("$('clear-error').click()")
     b.check(b.until(f"{RESULT.format(BOX.format('Motor detection'))}.startsWith('Loaded from the motor')", 15),
             "Clear error loads the new motor's values")
+    b.js(STEP.format("1. Motor encoder"))
+    b.check(b.until(f"!{SCAN}.disabled"), "scan possible with drive enable off")
+    b.js(f"{SCAN}.click()")
+    b.check(b.until("$('banner').textContent.startsWith('Scan encoder (CM → PM → OM): done')", 20), "scan encoder runs CM → PM → OM")
+    b.js(STEP.format("2. Motor detection"))
+    b.until(f"{RESULT.format(BOX.format('Motor detection'))}.startsWith('Loaded from the motor')", 15)
     b.shot("6g-motor-changed")
     b.js(NEXT)
-    b.check(b.until("document.querySelector('.de-steplist li.on')?.textContent === '2. Start'"), "XMD2: Start")
+    b.check(b.until("document.querySelector('.de-steplist li.on')?.textContent === '3. Start'"), "XMD2: Start")
     b.js("$('st-cm').click()")
     b.check(b.until(f"$('st-cm').classList.contains('on') && !{FACTORY}.disabled", 10), "XMD2 in CM")
     b.js("window.confirm = () => true")

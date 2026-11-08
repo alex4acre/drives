@@ -678,10 +678,15 @@ document.addEventListener("contextmenu", (ev) => {
   add.setAttribute("role", "menuitem");
   add.disabled = true;
   add.title = "Checking the drive's oscilloscope signal list (P-0-0149) …";
+  const watch = el("button", "ctx-item", `Add ${idn} to the watchlist`);
+  watch.id = "ctx-watch-add";
+  watch.setAttribute("role", "menuitem");
+  watch.title = "Show this parameter with its live value in the watchlist panel on the right";
+  watch.onclick = () => { closeCtxMenu(); watchAdd(drive, sub, idn); };
   const open = el("button", "ctx-item", "Open the oscilloscope window");
   open.setAttribute("role", "menuitem");
   open.onclick = () => { closeCtxMenu(); openScopeWindow(); };
-  menu.append(add, open);
+  menu.append(watch, add, open);
   document.body.appendChild(menu);
   const r = menu.getBoundingClientRect();
   menu.style.left = Math.min(ev.clientX, innerWidth - r.width - 8) + "px";
@@ -800,6 +805,7 @@ async function start() {
   }
   await loadDrives();
   openDrives();
+  watchInit();
   every(S.config.status_ms, pollStatus);
   every(S.config.values_ms, () => liveValues().catch(() => {}));
   every(S.config.values_ms, () => pageLive().catch(() => {}));

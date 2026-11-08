@@ -269,7 +269,11 @@ class FakeAxis:
         self.set("P-0-4014.0.0", binary(0b0001_0100_0000_0110 if motor != "none" else 0b0001_0000_0000_0110), 0x60010001)
         self.set("P-0-3100.0.0", "0x0701" if motor != "none" else "0x0000", 0x40310001)
         self.set("S-0-1300.20.4", {"memory": configured, "changed": OTHER_MOTOR}.get(motor, ""), 0x70440001, max_len=56)
-        self.set("S-0-0602.10.1", "112" if motor != "none" else "0", 0x60120001)
+        # motor encoder (as read on the XCS2, 2026-11-08): encoder 1 on XG20 (P-0-0077 = 10), ctrlX SENSE (112) there,
+        # encoder scan (65535) on XG21; all writable in CM/PM only
+        self.set("P-0-0077.0.0", "10", ATTR_PM_ONLY | 1)
+        self.set("S-0-0602.10.1", "112" if motor != "none" else "65535", ATTR_PM_ONLY | 1)
+        self.set("S-0-0602.2.1", "65535", ATTR_PM_ONLY | 1)
         self.set("P-0-0556.0.0", "0b0000.0000.0000.0000.0010.0000.0000.0001", 0x40020001)
         self.set("P-0-4090.0.0", "0x0000", 0x00310001)
         self.defaults_loaded = []  # kinds of C07 run, for tests
