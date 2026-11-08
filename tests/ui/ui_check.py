@@ -416,7 +416,7 @@ try:
     b.set_value("#search", "")
     b.js("$('search').dispatchEvent(new Event('input'))")
     def scope_window():
-        b.open(URL + "?view=scope&token=dev")
+        b.open(URL + "scope?token=dev")
         b.until("$('conn').classList.contains('ok') && $('page-title')?.textContent === 'Oscilloscope'", 10)
     scope_window()
     b.check(b.until("document.body.classList.contains('scope-window') && getComputedStyle($('tree')).display === 'none' && getComputedStyle($('watch')).display === 'none' && document.title.startsWith('Oscilloscope')"),

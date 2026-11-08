@@ -641,11 +641,12 @@ $("scope-head").onclick = () => openScopeWindow();
 
 // --- oscilloscope window (user 2026-11-08: the scope is global, in its own window) ------------------------------------
 
-const SCOPE_WINDOW = new URLSearchParams(location.search).get("view") === "scope";
+// /<app>/scope (its own path: ctrlX tells sidebar entries apart by path, not by query)
+const SCOPE_WINDOW = /\/scope\/?$/.test(location.pathname) || new URLSearchParams(location.search).get("view") === "scope";
 
 // open the oscilloscope window, or bring the open one to the front (a named window is reused, not reloaded)
 function openScopeWindow() {
-  const url = `${location.pathname}?view=scope&token=${encodeURIComponent(TOKEN)}`;
+  const url = `${APP_BASE}/scope?token=${encodeURIComponent(TOKEN)}`;
   const w = window.open("", "de-scope");
   if (!w) {
     banner("The browser blocked the oscilloscope window: allow pop-ups for this page");
