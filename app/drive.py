@@ -21,6 +21,8 @@ STATUS_IDNS = (DIAG_TEXT, AXIS_STATUS, STM_STATUS)
 
 # Mode switching commands (manual 5.2, Fig. 38)
 MODE_COMMANDS = {"CM": "S-0-0420.0.0", "PM": "P-0-0504.0.0", "OM": "S-0-0422.0.0"}
+LOAD_DEFAULTS = "S-0-0262.0.0"    # Application data default: C07_x Procedure command
+DEFAULTS_CONFIG = "P-0-4090.0.0"  # which C07_x it runs (0x0000 C0700 motor values, 0x0001 C0750 factory)
 
 IDN_RE = re.compile(r"^([SP])-(\d)-(\d{4})(?:\.(\d{1,3})\.(\d{1,3}))?$")
 

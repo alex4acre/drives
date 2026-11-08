@@ -172,6 +172,59 @@ class BackupLoadTest(unittest.TestCase):
         self.assertIn(j["state"], ("done", "failed"))
 
 
+XMD2 = ("XMD-7260207098639", "subdevice-1")
+
+
+class MotorDetectionTest(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.bus = FakeBus()
+        self.core = Core(os.path.join(self.tmp.name, "app"), self.bus, log=lambda *a: None)
+
+    def tearDown(self):
+        self.core.stop()
+        self.tmp.cleanup()
+
+    def rd(self, ax, idn):
+        return self.core.read_params("", *ax, [idn])[0]["value"]
+
+    def test_motor_values_and_p4090_put_back(self):
+        fake = self.bus.drives[XMD2[0]]["axes"][XMD2[1]]
+        r = self.core.load_defaults("", *XMD2, "motor")
+        self.assertEqual((r["result"], r["kind"]), ("done", "motor"))
+        self.assertEqual(fake.defaults_loaded, ["motor"])
+        self.assertEqual(self.rd(XMD2, "S-0-0141"), self.rd(XMD2, "S-0-1300.20.4"))     # C0700 copies the type
+        self.assertEqual(self.rd(XMD2, "P-0-4090"), "0x0000")
+        with self.assertRaises(ValueError):
+            self.core.load_defaults("", *XMD2, "everything")
+
+    def test_factory_only_in_cm(self):
+        with self.assertRaises(ValueError):
+            self.core.load_defaults("", *XMD2, "factory")                # the axis is in OM
+        self.core.run_command("", *XMD2, "S-0-0420")                     # CM
+        self.assertEqual(self.core.load_defaults("", *XMD2, "factory")["result"], "done")
+        fake = self.bus.drives[XMD2[0]]["axes"][XMD2[1]]
+        self.assertEqual(fake.defaults_loaded, ["factory"])
+        self.assertEqual(self.rd(XMD2, "P-0-4090"), "0x0000")             # put back after the command
+
+    def test_reread_shows_a_changed_motor_and_clear_error_loads_it(self):
+        r = self.core.reread_motor("", *XMD2)
+        self.assertEqual([s["mode"] for s in r["steps"]], ["PM", "OM"])
+        self.assertTrue(self.rd(XMD2, "S-0-0095").startswith("F2008"))
+        self.core.clear_error("", *XMD2)
+        self.assertEqual(self.rd(XMD2, "S-0-0141"), self.rd(XMD2, "S-0-1300.20.4"))
+
+    def test_reread_refused_while_enabled(self):
+        with self.assertRaises(ValueError):
+            self.core.reread_motor("", *XCS)                              # AF
+
+    def test_detection_values(self):
+        self.assertTrue(int(self.rd(XCS, "P-0-4014")[2:].replace(".", ""), 2) & 0x400)
+        xmd1 = ("XMD-7260207098639", "subdevice-0")
+        self.assertFalse(int(self.rd(xmd1, "P-0-4014")[2:].replace(".", ""), 2) & 0x400)
+
+
 class RecordingTest(unittest.TestCase):
 
     def test_save_list_open(self):

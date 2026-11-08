@@ -13,6 +13,8 @@ static files and the active configuration's load/save hooks: app/framework/web.p
   PUT  /axes/<drive>/<sub>/params/<idn>           {"value": "..."} write, answers the parameter read back
   POST /axes/<drive>/<sub>/commands/<idn>         run a drive command (start, wait, clear)
   POST /axes/<drive>/<sub>/clear-error            C0500 (S-0-0099)
+  POST /axes/<drive>/<sub>/load-defaults          {"kind": motor|factory} P-0-4090 + S-0-0262 (C0700 / C0750)
+  POST /axes/<drive>/<sub>/reread-motor           PM then OM: the drive reads the motor's encoder memory again
   GET  /axes/<drive>/<sub>/search?q=              IDNs matching IDN, name or last read value
   GET/POST/DELETE /axes/<drive>/<sub>/read-all    status / start / cancel reading all parameters in the background
   GET  /parfiles                                  parameter files in DRIVE Connect's folder (active configuration)
@@ -46,6 +48,8 @@ class RequestHandler(ApiHandler):
         ("PUT", AXIS + r"/params/([^/]+)", "put_param"),
         ("POST", AXIS + r"/commands/([^/]+)", "post_command"),
         ("POST", AXIS + r"/clear-error", "post_clear_error"),
+        ("POST", AXIS + r"/load-defaults", "post_load_defaults"),
+        ("POST", AXIS + r"/reread-motor", "post_reread_motor"),
         ("GET", AXIS + r"/search", "get_search"),
         ("GET", AXIS + r"/read-all", "get_read_all"),
         ("POST", AXIS + r"/read-all", "post_read_all"),
@@ -95,6 +99,12 @@ class RequestHandler(ApiHandler):
 
     def post_clear_error(self, drv, sub):
         self.send_json(200, core.clear_error(self.token(), drv, sub))
+
+    def post_load_defaults(self, drv, sub):
+        self.send_json(200, core.load_defaults(self.token(), drv, sub, self.read_json().get("kind", "")))
+
+    def post_reread_motor(self, drv, sub):
+        self.send_json(200, core.reread_motor(self.token(), drv, sub))
 
     def get_search(self, drv, sub):
         self.send_json(200, core.search(self.token(), drv, sub, self.q("q")))

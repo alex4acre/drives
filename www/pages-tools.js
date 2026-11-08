@@ -10,6 +10,11 @@
 //            motors with encoder memory set bits 0, 2, 3 themselves
 //   S-0-0147 homing: 0 direction (0 positive, 1 negative), 3 encoder (0 encoder 1, 1 encoder 2)
 //   S-0-0403 position status: 0 reference encoder, 1 motor encoder, 2 external encoder homed
+// Motor detection (first step): P-0-4014 bit 10 = the motor has an encoder data memory. The drive then loads motor,
+//   motor encoder and brake data itself at boot and every time it enters OM (phase 4); rows it sets are tagged
+//   "motor memory" and locked unless "Edit motor-memory values" is on, the Motor step is skipped. S-0-1300.20.4 =
+//   motor in the memory, S-0-0141 = motor the parameters are for (they differ: F2008, clearing it runs C0700 unless
+//   P-0-0556 bit 3). Load defaults sets P-0-4090 first (app/core.py load_defaults): 0x0000 C0700, 0x0001 C0750.
 // Backup: DRIVE Connect 4.6.3 export-parameter (All | Backup) and import-parameter (file, set 0..2); "Modified" is an
 //   All export filtered by P-0-0013 in the app. Files stay in DRIVE Connect's folder of the active configuration.
 // Oscilloscope (reference book 0x2BC0..0x2BCA, read on the XCS2 2026-11-07):
@@ -72,6 +77,34 @@ function deCommand(idn, text, hint, confirmText) {
   return b;
 }
 
+// a button that POSTs to an axis action (path below the axis URL); confirmText asks first, when() enables it
+function deAction(text, path, body, hint, confirmText, when, whenHint) {
+  const b = el("button", "btn", text);
+  let busy = false;
+  b.onclick = async () => {
+    if (confirmText && !window.confirm(typeof confirmText === "function" ? confirmText() : confirmText)) return;
+    busy = true;
+    b.disabled = true;
+    try {
+      const r = await api("POST", axisUrl(S.sel.drive, S.sel.sub) + path, body);
+      const d = r.diagnosis || {};
+      banner(`${text}: ${r.result}` + (d.number ? ` – ${d.number} ${d.text}` : ""), r.result === "done");
+    } catch (e) {
+      banner(`${text}: ${e.message}`);
+    } finally {
+      busy = false;
+      await pollStatus();
+      fillPage([...DE.idns]);
+    }
+  };
+  DE.controls.push({ update() {
+    const off = when && !when();
+    b.disabled = busy || !!off;
+    b.title = off ? (typeof whenHint === "function" ? whenHint() : whenHint) : hint;
+  } });
+  return b;
+}
+
 const linkTo = (text, fn, hint) => {
   const a = el("button", "linkbtn", text + " ›");
   a.title = hint || text;
@@ -82,42 +115,129 @@ const linkTo = (text, fn, hint) => {
 // --- commissioning ------------------------------------------------------------------------------------------
 
 const MODE_NAME = (m) => MODE_TEXT[m] || "–";
+const axisSt = () => (S.sel && S.status[key(S.sel.drive, S.sel.sub)]) || {};
+const inCM = () => parseIntText(val("S-0-0424")) === 1;
+
+// --- motor with encoder data memory (P-0-4014 bit 10) ---
+const motorMem = () => deBit("P-0-4014", 0x400);          // true / false / null (not read yet)
+let commEditAxis = null;                                    // "Edit motor-memory values" is on for this axis only
+const commEdit = () => !!S.sel && commEditAxis === key(S.sel.drive, S.sel.sub);
+const memFree = () => motorMem() !== true || commEdit();
+const MEM_HINT = "Set by the drive from the motor's encoder data memory: switch on “Edit motor-memory values” in Motor detection to change it";
+
+// a row whose value the motor's encoder memory sets: tagged "motor memory" and locked unless edited anyway
+function deMem(tr) {
+  const tag = el("span", "de-tag mem", "motor memory");
+  tag.hidden = true;
+  tag.title = "Set by the drive from the motor's encoder data memory (P-0-4014 bit 10)";
+  tr.querySelector("th").append(" ", tag);
+  DE.controls.push({ update() { tag.hidden = motorMem() !== true; } });
+  return tr;
+}
+const mv = (o) => deMem(cv(Object.assign({ enabled: memFree, hint: MEM_HINT }, o)));
+
+// a box that comes from the motor's encoder memory: tag in its title
+function deMemBox(f) {
+  const tag = el("span", "de-tag mem", "from motor memory");
+  tag.hidden = true;
+  tag.title = "The drive loads these values from the motor's encoder data memory; step by step skips this section";
+  f.querySelector("legend").append(tag);
+  DE.controls.push({ update() { tag.hidden = motorMem() !== true; } });
+  return f;
+}
+
+function motorResult() {
+  const mem = motorMem();
+  if (mem === null) return "…";
+  const diag = String(val("S-0-0095") || "").trim();
+  const noAuto = deBit("P-0-0556", 8);
+  if (/^F2008/.test(diag)) {
+    return [noAuto ? "Motor changed (F2008): Clear error, then Load controller values (auto-load is off)"
+      : "Motor changed (F2008): Clear error loads the new motor's controller values", "warn"];
+  }
+  if (!mem) return ["No encoder memory: enter the motor and brake data in the next steps", "warn"];
+  const inMem = String(val("S-0-1300.20.4") || "").trim();
+  const cfg = String(val("S-0-0141") || "").trim();
+  if (inMem && cfg && inMem !== cfg) return ["Another motor than configured: Re-read motor, then Clear error", "warn"];
+  return ["Loaded from the motor's encoder memory", "good"];
+}
+
+function memEditSwitch() {
+  const lab = el("label", "de-radio");
+  const inp = el("input");
+  inp.type = "checkbox";
+  inp.id = "mem-edit";
+  inp.checked = commEdit();
+  inp.onchange = () => { commEditAxis = inp.checked ? key(S.sel.drive, S.sel.sub) : null; deUpdate(); };
+  lab.append(inp, " Edit motor-memory values");
+  DE.controls.push({ update() {
+    inp.disabled = motorMem() !== true;
+    lab.title = inp.disabled ? "Only for motors with an encoder data memory"
+      : "Unlocks the values the drive takes from the motor's encoder memory (the drive overwrites them again when it starts or enters OM)";
+  } });
+  return lab;
+}
+
+const reread = () => deAction("Re-read motor (PM → OM)", "/reread-motor", undefined,
+  "Switches to PM and back to OM (P-0-0504, then S-0-0422): entering OM the drive reads the motor's encoder memory again",
+  () => `Re-read motor switches ${S.sel.label} to PM and back to OM; the drive then reads the motor's encoder memory again.\n\nThe control (master communication) sees the mode change. Re-read now?`,
+  () => { const st = axisSt(); return !!st.online && st.state !== "AF" && st.state !== "AH"; },
+  () => { const st = axisSt(); return st.online ? `Not while drive enable is on (${st.state}): switch it off first` : "Axis not readable"; });
+
+const motorValues = () => deAction("Load controller values (C0700)", "/load-defaults", { kind: "motor" },
+  "Loads the motor's default controller values from its encoder memory (P-0-4090 = 0x0000, S-0-0262 C0700)",
+  () => `Load controller values sets the current, velocity and position loop of ${S.sel.label} to the motor's defaults from its encoder memory.\n\nYour tuned gains are lost. Load now?`,
+  () => motorMem() === true, "Only for motors with an encoder data memory");
 
 const COMM_STEPS = [
-  { id: "start", title: "Start", hint: "Check the mode, make a backup, load factory values if the axis's history is unknown",
-    box: () => gb("Start", { note: "Scaling, motor, encoder and most brake settings can only be changed in CM or PM: switch with the CM/PM buttons at the top. Load defaults works in PM/CM only." },
+  { id: "detect", title: "Motor detection", hint: "Does the motor bring its own data (encoder data memory)? Decides which steps follow",
+    box: () => { deUse(["S-0-0095", "S-0-0141", "S-0-1300.20.4"], true); return gb("Motor detection", { note: "Rexroth motors with an encoder data memory (MS2N, MS2S, MSK, …) bring their motor, motor encoder and brake data: the drive reads it when it starts and every time it enters OM. Then the Motor step is skipped and those values are locked. Third-party motors and motors without memory need the Motor and Holding brake steps." },
+      ...statusRows("P-0-4014", [[0x400, "Encoder data memory"]], { on: "Available", off: "Not available", live: false }),
+      deOut({ label: "Result", idns: ["P-0-4014"], fn: motorResult, hint: "From P-0-4014 bit 10, S-0-1300.20.4, S-0-0141 and the diagnosis (S-0-0095)" }),
+      deValue({ idn: "S-0-1300.20.4", label: "Motor in the encoder memory", readonly: true }),
+      deValue({ idn: "S-0-0141", label: "Motor the parameters are for", readonly: true }),
+      deValue({ idn: "P-0-3100", label: "Memory data version", readonly: true }),
+      deValue({ idn: "S-0-0602.10.1", label: "Motor encoder type", readonly: true }),
+      deOut({ label: "Clear F2008 loads values", idns: ["P-0-0556"], hint: "P-0-0556 bit 3: clearing F2008 (motor type changed) runs C0700",
+        fn: () => (deBit("P-0-0556", 8) ? "No (P-0-0556 bit 3 set)" : "Yes") }),
+      tRow("Read again", reread(), "The drive reads the encoder memory entering OM"),
+      tRow("Controller values", motorValues(), "Overwrites the loop gains"),
+      tRow("Locked values", memEditSwitch(), "Rows tagged “motor memory”")); } },
+  { id: "start", title: "Start", hint: "Check the mode, make a backup, load factory settings if the axis's history is unknown",
+    box: () => gb("Start", { note: "Scaling, motor, encoder and most brake settings can only be changed in CM or PM: switch with the CM/PM buttons at the top. Factory settings load in CM only." },
       deOut({ label: "Mode", idns: ["S-0-0424"], live: true, hint: "S-0-0424 (0 OM, 1 CM, 2 PM)",
         fn: () => { const m = parseIntText(val("S-0-0424")); return m === null ? "–" : MODE_NAME(m); } }),
       deOut({ label: "Axis state", idns: ["P-0-0115"], live: true, hint: "Bits 15/14 of P-0-0115",
         fn: () => { const r = ready("P-0-0115"); return r === null ? "–" : READY[r]; } }),
       tRow("Backup first", linkTo("Parameter backup", () => openBackup(), "Save the parameters of this axis before changing them"),
         "Save the current parameters to a file on the controller first"),
-      tRow("Factory values", deCommand("S-0-0262", "Load defaults (C07)",
-        "Resets every parameter of this axis to its factory value (S-0-0262, C07_x procedure command)",
-        () => `Load defaults resets ALL parameters of ${S.sel.label} to factory values.\n\nScaling, limits, motor, encoder, brake and communication settings are lost. Make a backup first.\n\nLoad defaults now?`),
+      tRow("Factory settings", deAction("Load factory settings (C0750)", "/load-defaults", { kind: "factory" },
+        "Resets every parameter of this axis to its factory value (P-0-4090 = 0x0001, S-0-0262 C0750)",
+        () => `Load factory settings resets ALL parameters of ${S.sel.label} to factory values.\n\nScaling, limits, motor, encoder, brake and communication settings are lost. Make a backup first.\n\nLoad factory settings now?`,
+        inCM, "Only in CM: switch to CM with the button at the top"),
         "Only when the axis's history is unknown: everything is reset")) },
-  { id: "motor", title: "Motor", hint: "Rexroth motors with encoder memory load these themselves; third-party motors need all of them",
-    box: () => gb("Motor", { note: "Rexroth motors with an encoder data memory (MS2N, MS2S, …) load these values themselves: check the motor type. A third-party motor needs every value from its data sheet." },
+  { id: "motor", title: "Motor", mem: true, hint: "Motor data: from the encoder memory, or from the data sheet of a third-party motor",
+    box: () => deMemBox(gb("Motor", { note: "Motors with an encoder data memory: the drive sets these values (tagged “motor memory”). A third-party motor needs every value from its data sheet. MSK motors: set the cooling type." },
       deValue({ idn: "S-0-0141", label: "Motor type", readonly: true }),
-      cv({ idn: "P-0-4014", label: "Type of construction" }),
-      cv({ idn: "S-0-0109", label: "Peak current" }),
-      cv({ idn: "S-0-0111", label: "Rated current" }),
-      cv({ idn: "S-0-0113", label: "Maximum velocity" }),
-      cv({ idn: "P-0-0051", label: "Torque/force constant" }),
-      cv({ idn: "P-0-0018", label: "Pole pairs / pole pair distance" }),
-      cv({ idn: "P-0-0510", label: "Rotor inertia" }),
-      cv({ idn: "P-0-4048", label: "Stator resistance" }),
-      cv({ idn: "P-0-4016", label: "Direct-axis inductance" }),
-      cv({ idn: "P-0-4017", label: "Quadrature-axis inductance" }),
-      cv({ idn: "P-0-0640", label: "Cooling type" })) },
+      mv({ idn: "P-0-4014", label: "Type of construction" }),
+      mv({ idn: "S-0-0109", label: "Peak current" }),
+      mv({ idn: "S-0-0111", label: "Rated current" }),
+      mv({ idn: "S-0-0113", label: "Maximum velocity" }),
+      mv({ idn: "P-0-0051", label: "Torque/force constant" }),
+      mv({ idn: "P-0-0018", label: "Pole pairs / pole pair distance" }),
+      mv({ idn: "P-0-0510", label: "Rotor inertia" }),
+      mv({ idn: "P-0-4048", label: "Stator resistance" }),
+      mv({ idn: "P-0-4016", label: "Direct-axis inductance" }),
+      mv({ idn: "P-0-4017", label: "Quadrature-axis inductance" }),
+      cv({ idn: "P-0-0640", label: "Cooling type" }))) },
   { id: "brake", title: "Holding brake", hint: "Brake present, its type and torque; safety-relevant for vertical axes",
     box: () => gb("Holding brake", { note: "P-0-0525 bits 0-7 can only be written in PM. Rexroth motors with an encoder data memory set bits 0, 2 and 3 themselves. Check the brake on vertical axes." },
-      deChanged(tRow("Holding brake", deCheck({ idns: ["P-0-0525"], bit: 4, label: "Present", hint: "Bit 2 of P-0-0525: a motor or external holding brake is controlled by the drive" })), ["P-0-0525"]),
-      tRow("Brake type", deRadios({ idns: ["P-0-0525"], mask: 1, hint: "Bit 0 of P-0-0525",
-        options: [{ label: "Self-holding (applied at 0 V)", bits: 0 }, { label: "Electrically clamping (closed at 24 V)", bits: 1 }] })),
+      deMem(deChanged(tRow("Holding brake", deCheck({ idns: ["P-0-0525"], bit: 4, label: "Present", when: memFree, hint: "Bit 2 of P-0-0525: a motor or external holding brake is controlled by the drive" })), ["P-0-0525"])),
+      deMem(tRow("Brake type", deRadios({ idns: ["P-0-0525"], mask: 1, when: memFree, hint: "Bit 0 of P-0-0525",
+        options: [{ label: "Self-holding (applied at 0 V)", bits: 0 }, { label: "Electrically clamping (closed at 24 V)", bits: 1 }] }))),
       tRow("Applied", deRadios({ idns: ["P-0-0525"], mask: 2, hint: "Bit 1 of P-0-0525",
         options: [{ label: "At once (servo brake)", bits: 0 }, { label: "At standstill (main drive brake)", bits: 2 }] })),
-      cv({ idn: "P-0-0540", label: "Nominal brake torque" }),
+      mv({ idn: "P-0-0540", label: "Nominal brake torque" }),
       deValue({ idn: "P-0-0539", label: "Brake status word", live: true })) },
   { id: "mechanics", title: "Encoder and mechanics", hint: "Encoder type, gear ratio, feed constant, load inertia",
     box: () => gb("Encoder and mechanics", { link: ["Measuring systems", () => openMeasuring(), "Encoder dialog: evaluation, gearbox, monitoring"],
@@ -152,9 +272,9 @@ const COMM_STEPS = [
       cv({ idn: "S-0-0124", label: "Standstill window" })) },
   { id: "loops", title: "Control loops", hint: "Current, velocity and position controller",
     box: () => gb("Control loops", { link: ["Drive control loops", () => openLoops(), "Velocity and position loop, filters"],
-      note: "The current loop comes from the motor data: leave it. Start with the velocity loop, then the position loop (Kv)." },
-      cv({ idn: "S-0-0106", label: "Current loop: gain" }),
-      cv({ idn: "S-0-0107", label: "Current loop: integral time" }),
+      note: "The current loop comes from the motor data: leave it. Start with the velocity loop, then the position loop (Kv). Load controller values (Motor detection) resets all of them to the motor's defaults." },
+      mv({ idn: "S-0-0106", label: "Current loop: gain" }),
+      mv({ idn: "S-0-0107", label: "Current loop: integral time" }),
       cv({ idn: "S-0-0100", label: "Velocity loop: gain" }),
       cv({ idn: "S-0-0101", label: "Velocity loop: integral time" }),
       cv({ idn: "P-0-0004", label: "Velocity loop: filter time" }),
@@ -204,31 +324,40 @@ function openCommissioning(tab) {
   } else {
     commStep = Math.max(0, Math.min(commStep, COMM_STEPS.length - 1));
     const step = COMM_STEPS[commStep];
+    const last = COMM_STEPS.length - 1;
+    // a step whose values all come from the motor's encoder memory is skipped by Back / Next (still clickable)
+    const skip = (i) => !!COMM_STEPS[i].mem && motorMem() === true && !commEdit();
+    const go = (dir) => { let i = commStep + dir; while (i > 0 && i < last && skip(i)) i += dir; return i; };
     const nav = el("nav", "de-steps");
     nav.setAttribute("aria-label", "Commissioning steps");
     const list = el("ol", "de-steplist");
     COMM_STEPS.forEach((s, i) => {
       const li = el("li", i === commStep ? "on" : i < commStep ? "done" : "");
       const b = el("button", "linkbtn", `${i + 1}. ${s.title}`);
-      b.title = s.hint;
       if (i === commStep) b.setAttribute("aria-current", "step");
       b.onclick = () => { commStep = i; openCommissioning("steps"); };
       li.appendChild(b);
       list.appendChild(li);
+      DE.controls.push({ update() {
+        li.classList.toggle("skip", skip(i));
+        b.title = s.hint + (skip(i) ? " (from the motor's encoder memory: Next skips it)" : "");
+      } });
     });
     nav.appendChild(list);
     const bar = el("div", "de-stepbar");
     const back = el("button", "btn", "‹ Back");
     back.disabled = commStep === 0;
-    back.title = commStep ? "Previous step: " + COMM_STEPS[commStep - 1].title : "This is the first step";
-    back.onclick = () => { commStep -= 1; openCommissioning("steps"); };
-    const next = el("button", "btn primary", commStep === COMM_STEPS.length - 1 ? "Done" : "Next ›");
-    next.title = commStep < COMM_STEPS.length - 1 ? "Next step: " + COMM_STEPS[commStep + 1].title : "Back to the first step";
-    next.onclick = () => { commStep = commStep < COMM_STEPS.length - 1 ? commStep + 1 : 0; openCommissioning("steps"); };
+    back.onclick = () => { commStep = go(-1); openCommissioning("steps"); };
+    const next = el("button", "btn primary", commStep === last ? "Done" : "Next ›");
+    next.onclick = () => { commStep = commStep < last ? go(1) : 0; openCommissioning("steps"); };
+    DE.controls.push({ update() {
+      back.title = commStep ? "Previous step: " + COMM_STEPS[go(-1)].title : "This is the first step";
+      next.title = commStep < last ? "Next step: " + COMM_STEPS[go(1)].title : "Back to the first step";
+    } });
     bar.append(back, el("span", "de-stepinfo", `Step ${commStep + 1} of ${COMM_STEPS.length}: ${step.hint}`), next);
     body.append(nav, deGrid(deOpenBox(step.box())), bar);
   }
-  deUse(["P-0-0013"]);                 // outside every box: always read (the "changed" tags)
+  deUse(["P-0-0013", "P-0-4014"]);     // outside every box: always read (the "changed" tags, motor memory)
   deFinish(body, "Commissioning");
 }
 

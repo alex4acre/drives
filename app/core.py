@@ -315,6 +315,50 @@ class Core:
     def clear_error(self, token, drive, sub):
         return self.run_command(token, drive, sub, d.CLEAR_ERROR)
 
+    # what S-0-0262 (C07_x) does is chosen by P-0-4090 when it starts (reference book 0x2B62:02): 0x0000 C0700 the
+    # motor's controller values from the encoder memory (CM, PM, OM), 0x0001 C0750 factory settings (CM only).
+    # The XCS2 on the X3 has 0x0000 (read 2026-11-08).
+    DEFAULTS = {"motor": 0x0000, "factory": 0x0001}
+
+    def load_defaults(self, token, drive, sub, kind) -> dict:
+        """Set P-0-4090 to the chosen load-defaults variant, run S-0-0262, then put P-0-4090 back as it was."""
+        if kind not in self.DEFAULTS:
+            raise ValueError('"kind" must be "motor" or "factory"')
+        if kind == "factory" and self.status(token, drive, sub)["mode"] != "CM":
+            raise ValueError("factory settings (C0750) can only be loaded in CM: switch to CM first")
+        cfg = self.param_path(drive, sub, d.DEFAULTS_CONFIG)
+        with self.bus.session(token):
+            raw = self.bus.read(cfg)
+            before = raw.get("data") if isinstance(raw, dict) else raw
+            self.bus.write(cfg + "/data", [d.format_like(before or "0x0000", self.DEFAULTS[kind])])
+        try:
+            r = self.run_command(token, drive, sub, d.LOAD_DEFAULTS, timeout_s=60.0)
+        finally:
+            if before is not None:
+                with self.bus.session(token):
+                    self.bus.write(cfg + "/data", [before])
+        with self.axis(drive, sub).lock:
+            self.axis(drive, sub).params.clear()          # values changed: the search cache is old
+        return dict(r, kind=kind)
+
+    def reread_motor(self, token, drive, sub) -> dict:
+        """Switch to PM and back to OM: on the way into OM (phase 4) the drive reads the motor's encoder memory again
+        (P-0-4014 in the reference book). Refused while drive enable is on."""
+        st = self.status(token, drive, sub)
+        if st["state"] in ("AF", "AH"):
+            raise ValueError(f"drive enable is on ({st['state']}): switch it off first")
+        steps = []
+        for mode in ("PM", "OM"):
+            r = self.run_command(token, drive, sub, d.MODE_COMMANDS[mode])
+            steps.append(dict(r, mode=mode))
+            if r["result"] != "done":
+                break
+        with self.axis(drive, sub).lock:
+            self.axis(drive, sub).params.clear()
+        last = steps[-1]
+        return {"result": last["result"] if len(steps) == 2 else "failed in " + last["mode"],
+                "steps": steps, "diagnosis": last["diagnosis"]}
+
     # --- search --------------------------------------------------------------------------------------------
 
     def search(self, token: str, drive: str, sub: str, query: str, limit: int = 200) -> list:

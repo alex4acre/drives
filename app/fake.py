@@ -8,8 +8,9 @@ Shapes as DRIVE Connect 4.6.3 answered on the X3 at .22 (2026-11-06, XCS2-W0007 
 values as "0b1010.0000.0000.0001", the data node an array of string. Still NOT seen on a device: the dataState of a
 running command, the S-0-0424 bits for CM/PM, the error a refused write gives.
 
-  XCS-7260109033456    single axis, enabled (AF) in OM, actual values moving
-  XMD-7260207098639    double axis: axis 1 in PM, axis 2 with error F2028 (Clear error clears it)
+  XCS-7260109033456    single axis, enabled (AF) in OM, actual values moving; motor with encoder memory (MS2S02)
+  XMD-7260207098639    double axis: axis 1 in PM with a third-party motor (no encoder memory), axis 2 with error
+                       F2028 (Clear error clears it) and another motor in the encoder memory (F2008 entering OM)
 """
 
 import json
@@ -187,14 +188,18 @@ SCOPE_SIGNALS = ("S-0-0000", "S-0-0036", "S-0-0040", "S-0-0047", "S-0-0051", "S-
 SCOPE_WAVES = {"S-0-0040": (2000.0, 0.5), "S-0-0036": (2000.0, 0.5), "S-0-0051": (100.0, 0.5), "S-0-0047": (100.0, 0.5),
                "S-0-0084": (25.0, 2.0), "S-0-0080": (25.0, 2.0), "S-0-0189": (3.0, 1.0), "S-0-0347": (1.5, 2.0)}
 
+MEMORY_MOTOR = "MS2S02-A0BYN-IMHG0-NNDNN-NN"           # the X3's motor (S-0-0141 = S-0-1300.20.4, 2026-11-08)
+OTHER_MOTOR = "MS2N05-D0BQN-CMVH0-NNNNN-NN"            # made up: a replaced motor
+
 # parameters the XCS2 answers with Data Layer result 0x90031001 (read on the X3, 2026-11-07)
 UNKNOWN_RESULT = {"S-0-1702.0.3", "S-0-1702.0.4", "S-0-1702.0.5", "S-0-1732.0.1"}
 
 
 class FakeAxis:
 
-    def __init__(self, props, state, mode, diag, error=None, phase=0.0):
+    def __init__(self, props, state, mode, diag, error=None, phase=0.0, motor="memory"):
         self.props, self.state, self.mode, self.diag, self.error, self.phase = props, state, mode, diag, error, phase
+        self.motor = motor         # "memory" (Rexroth motor with encoder memory), "none" (third-party), "changed"
         self.params = {}           # idn -> dict as DRIVE Connect answers
         self.command_until = {}    # idn -> time the running command finishes
         names = d.catalog()["names"]
@@ -251,6 +256,17 @@ class FakeAxis:
         for idn in SCOPE_DATA:
             self.set(idn, "", 0x70360001)
         self.set("P-0-0149.0.0", " ".join(SCOPE_SIGNALS), 0x70560001)
+        # motor detection: as read on the XCS2 with an MS2S02 (X3, 2026-11-08); "none" = a third-party motor, "changed"
+        # = another Rexroth motor in the encoder memory than the one the parameters are for (F2008 on the way into OM)
+        configured = self.params.get("S-0-0141.0.0", {}).get("data") or MEMORY_MOTOR
+        self.set("S-0-0141.0.0", configured, 0x00440001, max_len=80)
+        self.set("P-0-4014.0.0", binary(0b0001_0100_0000_0110 if motor != "none" else 0b0001_0000_0000_0110), 0x60010001)
+        self.set("P-0-3100.0.0", "0x0701" if motor != "none" else "0x0000", 0x40310001)
+        self.set("S-0-1300.20.4", {"memory": configured, "changed": OTHER_MOTOR}.get(motor, ""), 0x70440001, max_len=56)
+        self.set("S-0-0602.10.1", "112" if motor != "none" else "0", 0x60120001)
+        self.set("P-0-0556.0.0", "0b0000.0000.0000.0000.0010.0000.0000.0001", 0x40020001)
+        self.set("P-0-4090.0.0", "0x0000", 0x00310001)
+        self.defaults_loaded = []  # kinds of C07 run, for tests
         self.scope_started = None
         self.refresh()
 
@@ -330,8 +346,18 @@ class FakeAxis:
         """A command parameter was set to 3: finish it after a moment, with its effect."""
         self.command_until[idn] = time.monotonic() + 0.3
         if idn == d.CLEAR_ERROR and self.error:
+            if self.error.startswith("F2008") and not d.parse_int(self.params["P-0-0556.0.0"]["data"]) & 0b1000:
+                self.load_motor_values()             # clearing F2008 runs C0700 unless P-0-0556 bit 3
             self.error = None
             self.state = "Ab" if self.state == "--" else self.state
+        if idn == d.LOAD_DEFAULTS:
+            cfg = d.parse_int(self.params[d.DEFAULTS_CONFIG]["data"])
+            if cfg == 0:
+                self.load_motor_values()
+                self.defaults_loaded.append("motor")
+            elif cfg & 0xF == 1:
+                self.params["P-0-0013.0.0"]["data"] = ""      # factory settings: nothing differs from its default
+                self.defaults_loaded.append("factory")
         for mode, c in d.MODE_COMMANDS.items():
             if idn == c:
                 self.mode = mode
@@ -339,6 +365,18 @@ class FakeAxis:
                              "OM": "A0012 Control and power sections ready for operation"}[mode]
                 if mode != "OM" and self.state == "AF":
                     self.state = "Ab"
+                mem = self.params["S-0-1300.20.4"]["data"]
+                if mode == "OM" and self.motor != "none" and mem.strip() != self.params["S-0-0141.0.0"]["data"].strip():
+                    self.error = "F2008 RL The motor type has changed"     # the encoder memory is read entering OM
+
+    def load_motor_values(self):
+        """C0700: the motor's controller values from the encoder memory; S-0-1300.20.4 is copied to S-0-0141."""
+        if self.motor == "none":
+            return
+        self.params["S-0-0141.0.0"]["data"] = self.params["S-0-1300.20.4"]["data"]
+        changed = self.params["P-0-0013.0.0"]["data"].split()
+        loops = {"S-0-0100", "S-0-0101", "S-0-0104", "S-0-0106", "S-0-0107", "P-0-0004", "S-0-0141"}
+        self.params["P-0-0013.0.0"]["data"] = " ".join(i for i in changed if i not in loops)
 
 
 class FakeBus(fakebus.FakeBus):
@@ -357,10 +395,10 @@ class FakeBus(fakebus.FakeBus):
             "XMD-7260207098639": {
                 "info": {"driver": "SIP", "interface": "eoe0", "lastSeen": 134384546440126935, "lastSeenDeltaMs": 2800},
                 "axes": {"subdevice-0": FakeAxis(props("0", "XMD-7260207098639", "172.31.254.2", "XMD2-W0016", "1009"),
-                                                 "bb", "PM", "A0534 Control section ready for operation"),
+                                                 "bb", "PM", "A0534 Control section ready for operation", motor="none"),
                          "subdevice-1": FakeAxis(props("1", "XMD-7260207098639", "172.31.254.2", "XMD2-W0016", "1009"),
                                                  "Ab", "OM", "A0012 Control and power sections ready for operation",
-                                                 error="F2028 Excessive deviation", phase=1.0)}},
+                                                 error="F2028 Excessive deviation", phase=1.0, motor="changed")}},
         }
         self.reads = 0               # Data Layer reads of drive nodes, for tests
         self.par_dir = None          # DRIVE Connect's file folder (set by main / the tests)

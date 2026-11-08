@@ -325,7 +325,7 @@ function deRadios({ idns, mask, options, notUniform, when, hint }) {
   return box;
 }
 
-function deCheck({ idns, bit, label, hint }) {
+function deCheck({ idns, bit, label, hint, when }) {
   deUse(idns);
   const lab = el("label", "de-radio");
   const inp = el("input");
@@ -337,7 +337,7 @@ function deCheck({ idns, bit, label, hint }) {
     const vals = [...new Set(words.map((w) => w & bit))];
     inp.checked = vals.length === 1 && vals[0] === bit;
     inp.indeterminate = vals.length > 1;
-    inp.disabled = deLocked(idns);
+    inp.disabled = deLocked(idns) || (when && !when());
     lab.title = (deLockTitle(idns) || `Sets bit ${Math.log2(bit)} of ${idns.join(", ")}`) + (hint ? "\n" + hint : "");
   } });
   return lab;

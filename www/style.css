@@ -288,6 +288,9 @@ table.de-t td > button, .de-btnrow button { height: 26px; padding: 0 12px; }
 .de-btnrow .de-select { width: auto; flex: 1 1 200px; }
 .de-progress { display: flex; gap: 10px; align-items: center; }
 .de-progress progress { width: 160px; flex: none; }
+.de-tag.mem { background: var(--surface-2, #eef1f4); color: var(--muted); }
+legend .de-tag { margin-left: 8px; }
+.de-steplist li.skip .linkbtn { color: var(--muted); font-style: italic; }
 .de-steps { margin: 0 0 12px; }
 .de-steplist { display: flex; flex-wrap: wrap; gap: 4px 18px; list-style: none; margin: 0; padding: 0; }
 .de-steplist li .linkbtn { color: var(--muted); }
