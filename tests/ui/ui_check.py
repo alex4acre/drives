@@ -401,6 +401,8 @@ try:
     b.check(b.js("return [...document.querySelectorAll('#sc-table tbody tr')].every(r => r.cells[3].textContent !== '–' && r.cells[4].textContent !== '–' && r.cells[8].textContent !== '–')"),
             "values at A and B, mean between them")
     b.check(b.js("return document.querySelectorAll('#scope-chart line.sc-cur').length === 6"), "cursor lines in every lane")
+    b.check(b.js("return getComputedStyle(document.querySelector('#scope-chart polyline')).strokeLinejoin === 'miter'"
+                 " && !document.querySelector('#scope-chart circle.scope-pt')"), "straight segments, no dots at 1000 values")
     b.set_value("#scope-rec-name", "ui-run")
     b.click("#scope-save")
     b.check(b.until("$('scope-recs').options.length === 1"), "recording saved and listed")
@@ -408,6 +410,8 @@ try:
     b.js("$('scope-chart').scrollIntoView()")
     b.shot("6e-scope-chart")
     # manual trigger
+    setnum("sc-values", 60)
+    setnum("sc-after", 20)
     b.js("$('sc-trig').value = 'manual'; $('sc-trig').dispatchEvent(new Event('change'))")
     b.check(b.until("$('sc-level').disabled"), "manual: level not used")
     b.click("#sc-start")
@@ -415,6 +419,8 @@ try:
     b.check(b.js("return document.querySelector('#sc-axes select').disabled"), "setup locked while recording")
     b.click("#sc-trigger")
     b.check(b.until("$('sc-state').textContent === 'Done'", 20), "manual trigger: done")
+    b.check(b.until("document.querySelectorAll('#scope-chart circle.scope-pt').length > 0"), "few values: a dot on every value")
+    b.shot("6h-scope-points")
     b.js("$('scope-open').click()")
     b.check(b.until("$('sc-caption').textContent.includes('Triggered after the lead') && document.querySelectorAll('#scope-chart svg.scope-lane').length === 3"),
             "saved recording opens")

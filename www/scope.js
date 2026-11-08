@@ -513,9 +513,13 @@ function scDraw() {
       s.appendChild(t);
     }
     if (from <= 0 && to >= 0) s.appendChild(sv("line", { x1: xOf(0), x2: xOf(0), y1: PAD.t, y2: H - PAD.b, class: "scope-trig" }));
+    // straight lines from value to value (no smoothing); a dot on every value once they are 5 px or more apart
     const pts = [];
-    c.values.forEach((v, i) => { if (Number.isFinite(v)) pts.push(`${xOf(c.t0_ms + (i * c.dt_us) / 1000).toFixed(1)},${yOf(v).toFixed(1)}`); });
-    s.appendChild(sv("polyline", { points: pts.join(" "), class: `scope-line ${ch}` }));
+    c.values.forEach((v, i) => { if (Number.isFinite(v)) pts.push([xOf(c.t0_ms + (i * c.dt_us) / 1000), yOf(v)]); });
+    s.appendChild(sv("polyline", { points: pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "), class: `scope-line ${ch}` }));
+    if (pts.length > 1 && (pts[pts.length - 1][0] - pts[0][0]) / (pts.length - 1) >= 5) {
+      for (const [x, y] of pts) s.appendChild(sv("circle", { cx: x.toFixed(1), cy: y.toFixed(1), r: 2, class: `scope-pt ${ch}` }));
+    }
     const title = sv("text", { x: PAD.l, y: 14, class: "scope-title" });
     title.textContent = `${c.axis ? c.axis + " · " : ""}Ch ${c.channel} · ${c.name} (${c.signal})${c.unit ? " in " + c.unit : ""}`;
     s.appendChild(sv("rect", { x: PAD.l - 14, y: 5, width: 10, height: 10, rx: 2, class: `scope-key ${ch}` }));
