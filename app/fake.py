@@ -20,6 +20,7 @@ import threading
 import time
 
 from app import drive as d
+from app import parfile
 from app.framework import fakebus
 from app.framework.bus import BusError
 
@@ -178,6 +179,14 @@ GUESSED = {
 }
 
 
+# oscilloscope channels 1-4: signal selection and list of measured values (reference book 0x2BC1.., P-0-0023/0021 ...)
+SCOPE_SIGNAL_SEL = ("P-0-0023.0.0", "P-0-0024.0.0", "P-0-0147.0.0", "P-0-0148.0.0")
+SCOPE_DATA = ("P-0-0021.0.0", "P-0-0022.0.0", "P-0-0145.0.0", "P-0-0146.0.0")
+SCOPE_SIGNALS = ("S-0-0000", "S-0-0036", "S-0-0040", "S-0-0047", "S-0-0051", "S-0-0080", "S-0-0084", "S-0-0189",
+                 "S-0-0347", "P-0-0048", "P-0-0440")
+SCOPE_WAVES = {"S-0-0040": (2000.0, 0.5), "S-0-0036": (2000.0, 0.5), "S-0-0051": (100.0, 0.5), "S-0-0047": (100.0, 0.5),
+               "S-0-0084": (25.0, 2.0), "S-0-0080": (25.0, 2.0), "S-0-0189": (3.0, 1.0), "S-0-0347": (1.5, 2.0)}
+
 # parameters the XCS2 answers with Data Layer result 0x90031001 (read on the X3, 2026-11-07)
 UNKNOWN_RESULT = {"S-0-1702.0.3", "S-0-1702.0.4", "S-0-1702.0.5", "S-0-1732.0.1"}
 
@@ -200,6 +209,8 @@ class FakeAxis:
         self.set(d.AXIS_STATUS, "", ATTR_BIN_RO)
         self.set(d.STM_STATUS, "", ATTR_BIN_RO)
         self.set(d.CLEAR_ERROR, binary(0), ATTR_CMD)
+        for c in ("S-0-0262.0.0", "S-0-0264.0.0", "S-0-0447.0.0"):     # load defaults, save to memory, set absolute
+            self.set(c, binary(0), ATTR_CMD)
         for c in d.MODE_COMMANDS.values():
             self.set(c, binary(0), ATTR_CMD)
         self.set("P-0-0001.0.0", "4000", ATTR_PM_ONLY, unit="Hz", lo="4000", hi="16000")
@@ -218,6 +229,29 @@ class FakeAxis:
         # the values the XCS2 on the X3 really has (scaling, limits, type plate, motor, ...)
         for idn, p in DEVICE_PARAMS.items():
             self.params[idn] = dict(p, dataState=0)
+        # lists as the XCS2 answered them (X3, 2026-11-07; shortened)
+        self.set("P-0-0013.0.0", "S-0-0015 S-0-0016 S-0-0024 S-0-0032 S-0-0100 S-0-0101 S-0-0106 S-0-0107 S-0-0109 "
+                 "S-0-0111 S-0-0113 S-0-0141 S-0-0159 S-0-0277", 0x70560001)
+        self.set("S-0-0192.0.0", " ".join(i.replace(".0.0", "") for i in sorted(self.params)[:120]), 0x70560001)
+        # the drive oscilloscope: attributes and defaults as read on the X3 (2026-11-07)
+        for idn, data, attr, unit, lo, hi in (
+                ("P-0-0020.0.0", binary(0), 0x00010001, "--", "--", "--"),
+                ("P-0-0028.0.0", binary(0), 0x00010001, "--", "--", "--"),
+                ("P-0-0029.0.0", binary(0), 0x70010001, "--", "--", "--"),
+                ("P-0-0030.0.0", binary(1), 0x00010001, "--", "--", "--"),
+                ("P-0-0031.0.0", "1000", 0x00120001, "\u00b5s", "125", "8000000"),
+                ("P-0-0032.0.0", "4096", 0x00110001, "--", "1", "4096"),
+                ("P-0-0033.0.0", "0", 0x00110001, "--", "0", "4096"),
+                ("P-0-0027.0.0", "0", 0x00220001, "--", "--", "--"),
+                ("P-0-0136.0.0", binary(0), 0x00010001, "--", "--", "--"),
+                ("P-0-0150.0.0", "0", 0x70110001, "--", "--", "--")):
+            self.set(idn, data, attr, unit=unit, lo=lo, hi=hi)
+        for idn in SCOPE_SIGNAL_SEL + ("P-0-0026.0.0",):
+            self.set(idn, "S-0-0000", 0x00520001)
+        for idn in SCOPE_DATA:
+            self.set(idn, "", 0x70360001)
+        self.set("P-0-0149.0.0", " ".join(SCOPE_SIGNALS), 0x70560001)
+        self.scope_started = None
         self.refresh()
 
     def set(self, idn, data, attribute, unit="--", lo="--", hi="--", max_len=0):
@@ -243,6 +277,8 @@ class FakeAxis:
                 if idn in self.params:
                     self.params[idn]["data"] = text
         now = time.monotonic()
+        if self.scope_started is not None and now - self.scope_started > 0.8:
+            self.scope_record()
         for idn, until in list(self.command_until.items()):
             p = self.params[idn]
             if d.parse_int(p["data"]) == 0:
@@ -250,6 +286,45 @@ class FakeAxis:
                 del self.command_until[idn]
             else:
                 p["dataState"] = 0b0111 if now < until else 0b0011
+
+    def written(self, idn):
+        """Effects of plain writes: P-0-0028 bit 0 starts / stops the oscilloscope."""
+        if idn != "P-0-0028.0.0":
+            return
+        start = bool(d.parse_int(self.params[idn]["data"]) & 1)
+        status = self.params["P-0-0029.0.0"]
+        if not start:
+            self.scope_started = None
+            status["data"] = binary(d.parse_int(status["data"]) & ~0b11)
+            return
+        if self.params["P-0-0026.0.0"]["data"] in ("S-0-0000", ""):
+            status["data"] = binary(1 << 7)             # trigger error: no trigger signal
+            return
+        self.scope_started = time.monotonic()
+        status["data"] = binary(0b11)                   # recording, trigger started
+        self.params["P-0-0150.0.0"]["data"] = "0"
+
+    def scope_record(self):
+        """The recording finished: fill the lists of measured values (raw 4-byte hex, scaled by the signal's decimals)."""
+        self.scope_started = None
+        n = int(self.params["P-0-0032.0.0"]["data"])
+        dt = int(self.params["P-0-0031.0.0"]["data"]) / 1e6
+        for sel, data in zip(SCOPE_SIGNAL_SEL, SCOPE_DATA):
+            sig = self.params[sel]["data"]
+            if sig in ("S-0-0000", ""):
+                self.params[data]["data"] = ""
+                continue
+            src = self.params.get(d.normalize_idn(sig), {})
+            dec = d.decode_attribute(src.get("attribute")).get("decimals", 0)
+            amp, freq = SCOPE_WAVES.get(sig, (100.0, 1.0))
+            vals = []
+            for i in range(n):
+                t = i * dt
+                v = amp * math.sin(2 * math.pi * freq * t + self.phase) + 0.03 * amp * math.sin(2 * math.pi * 37 * t)
+                vals.append("0x%08X" % (int(round(v * 10 ** dec)) & 0xFFFFFFFF))
+            self.params[data]["data"] = " ".join(vals)
+        self.params["P-0-0150.0.0"]["data"] = str(n)
+        self.params["P-0-0029.0.0"]["data"] = binary(0b11100)      # trigger seen, delay done: values readable
 
     def command(self, idn):
         """A command parameter was set to 3: finish it after a moment, with its effect."""
@@ -288,6 +363,10 @@ class FakeBus(fakebus.FakeBus):
                                                  error="F2028 Excessive deviation", phase=1.0)}},
         }
         self.reads = 0               # Data Layer reads of drive nodes, for tests
+        self.par_dir = None          # DRIVE Connect's file folder (set by main / the tests)
+        self.tasks = {}              # export/import node -> [task]
+        self.task_seq = 0
+        self.task_s = 1.0            # how long a simulated export/import takes
 
     # --- devices/drives --------------------------------------------------------------------------------
 
@@ -340,6 +419,9 @@ class FakeBus(fakebus.FakeBus):
             self.reads += 1
             if len(parts) == 1 and parts[0] in self.drives:
                 return dict(self.drives[parts[0]]["info"])
+            if len(parts) == 4 and parts[3] in ("export-parameter", "import-parameter"):
+                self._axis("read", address, parts[0], parts[2])
+                return {"Tasks": [self._task_state(t) for t in self.tasks.get(address.strip("/"), [])]}
             if len(parts) == 3 and parts[1] == "subdevices":
                 ax = self._axis("read", address, parts[0], parts[2])
                 return {"driver": "SIP", "driverProperties": [{"key": k, "value": v} for k, v in ax.props.items()],
@@ -360,6 +442,54 @@ class FakeBus(fakebus.FakeBus):
                 if parts[5] == "dataState":
                     return p["dataState"]
         self._missing("read", address)
+
+    # --- export-parameter / import-parameter tasks (shapes as DRIVE Connect 4.6.3 answered, X3 2026-11-07) ---------
+
+    def create(self, address: str, value):
+        parts = self._split(address)
+        if parts is None or not (len(parts) == 4 and parts[3] in ("export-parameter", "import-parameter")):
+            return super().create(address, value)
+        self._allowed(f"create {address}")
+        with self.drive_lock:
+            ax = self._axis("create", address, parts[0], parts[2])
+            value = value or {}
+            name = str(value.get("fileName", ""))
+            if not name or "/" in name:
+                raise BusError(f"create {address}: DL_INVALID_VALUE", "DL_INVALID_VALUE")
+            self.task_seq += 1
+            export = parts[3] == "export-parameter"
+            tid = ("exppar_" if export else "imppar_") + str(self.task_seq)
+            task = {"id": tid, "start": time.monotonic(), "export": export, "file": name, "axis": ax,
+                    "type": value.get("backupType", "All"), "finished": False, "failed": False}
+            if not export and not (self.par_dir and os.path.isfile(os.path.join(self.par_dir, name))):
+                task["failed"] = True
+            self.tasks.setdefault(address.strip("/"), []).append(task)
+            return tid
+
+    def _task_state(self, t):
+        if t["failed"]:
+            return {"id": t["id"], "state": "failed", "progress": 0, "createdAt": 0, "finishedAt": 0,
+                    "result": {"mainDiagnosisCode": 0x80060001, "detailedDiagnosisCode": 0,
+                               "moreInfo": [{"key": "Error", "value": "file not found"}]}}
+        f = (time.monotonic() - t["start"]) / self.task_s
+        if f < 0.1:
+            return {"id": t["id"], "state": "pending", "progress": 0, "createdAt": 0, "finishedAt": 0}
+        if f < 1:
+            n = int(545 * f)
+            return {"id": t["id"], "state": "running", "progress": int(100 * f), "progressInfo": f"S-0-0100.0.0: {n}/545",
+                    "createdAt": 0, "finishedAt": 0}
+        if not t["finished"]:
+            t["finished"] = True
+            if t["export"] and self.par_dir:
+                ax = t["axis"]
+                keep = set(ax.params) if t["type"] == "All" else \
+                    {d.normalize_idn(i) for i in ax.params["S-0-0192.0.0"]["data"].split()}
+                os.makedirs(self.par_dir, exist_ok=True)
+                parfile.write_fake(os.path.join(self.par_dir, t["file"]),
+                                   {i: p for i, p in ax.params.items() if i in keep}, t["type"])
+        return {"id": t["id"], "state": "done", "progress": 100, "createdAt": 0, "finishedAt": 0,
+                "result": {"mainDiagnosisCode": 0, "detailedDiagnosisCode": 0,
+                           "moreInfo": [{"key": "Duration", "value": f"{self.task_s:.2f}s"}]}}
 
     def write(self, address: str, value):
         parts = self._split(address)
@@ -394,4 +524,7 @@ class FakeBus(fakebus.FakeBus):
                 if (lo and number < float(lo)) or (hi and number > float(hi)):
                     raise BusError(f"write {address}: DL_INVALID_VALUE (outside {p['min']}..{p['max']})",
                                    "DL_INVALID_VALUE")
+            if parts[4] in SCOPE_SIGNAL_SEL + ("P-0-0026.0.0",) and value not in SCOPE_SIGNALS:
+                raise BusError(f"write {address}: DL_INVALID_VALUE (not in P-0-0149)", "DL_INVALID_VALUE")
             p["data"] = value
+            ax.written(parts[4])

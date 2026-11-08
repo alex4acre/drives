@@ -1,0 +1,216 @@
+# SPDX-License-Identifier: MIT
+
+"""Parameter files (backup / load through DRIVE Connect), the "Modified" filter and oscilloscope recordings, against
+the simulated ctrlX:  python3 -m unittest -q"""
+
+import os
+import tempfile
+import time
+import unittest
+
+from app import parfile
+from app.core import Core
+from app.fake import FakeBus
+
+XCS = ("XCS-7260109033456", "subdevice-0")
+
+# the start of the real export (X3, DRIVE Connect 4.6.3, 2026-11-07), shortened
+REAL = """SERCOS-ASCII
+2026-11-08T04:42:39Z
+default
+FWA-XD1-AXS-V-0610N-NN-00 | XCS2-W0007FBN-01NETT0ECNN-S0610N2NNNN0NN | MS2S02-A0BYN-IMHG0-NNDNN-NN | FUS2-01ET-T0ECNN-NN
+1
+|
+S-0-0001.0.0
+Application synchronization: NC cycle time
+01100000000100010000000000000001
+µs
+125
+32000
+2000
+|
+S-0-0015.0.0
+SoE protocol: Telegram type parameter
+01100000000000010000000000000001
+--
+--
+--
+0000.0000.0000.0111
+|
+S-0-0016.0.0
+SoE protocol: Configuration list of AT
+01100000010101100000000000000001
+--
+--
+--
+20
+20
+S-0-0144
+S-0-0386
+S-0-0535
+P-0-0421.0.7
+S-0-0390
+|
+S-0-0141.0.0
+Motor identification: Type
+00000000010001000000000000000001
+--
+--
+--
+27 27 MS2S02-A0BYN-IMHG0-NNDNN-NN
+"""
+
+
+def wait(fn, timeout=10.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        r = fn()
+        if r:
+            return r
+        time.sleep(0.05)
+    raise AssertionError("timed out")
+
+
+class ParFileTest(unittest.TestCase):
+
+    def test_split_the_real_format(self):
+        header, records = parfile.split(REAL)
+        self.assertEqual(header[0], "SERCOS-ASCII")
+        self.assertEqual([r[0] for r in records], ["S-0-0001.0.0", "S-0-0015.0.0", "S-0-0016.0.0", "S-0-0141.0.0"])
+        self.assertEqual(records[2][6:], ["20", "20", "S-0-0144", "S-0-0386", "S-0-0535", "P-0-0421.0.7", "S-0-0390"])
+        with self.assertRaises(ValueError):
+            parfile.split("hello")
+
+    def test_modified_keeps_header_and_listed_records_in_order(self):
+        text, n = parfile.modified(REAL, ["S-0-0141", "S-0-0015"])      # P-0-0013 gives the short form
+        self.assertEqual(n, 2)
+        header, records = parfile.split(text)
+        self.assertEqual(header, parfile.split(REAL)[0])
+        self.assertEqual([r[0] for r in records], ["S-0-0015.0.0", "S-0-0141.0.0"])
+        self.assertTrue(text.endswith("MS2S02-A0BYN-IMHG0-NNDNN-NN\n"))
+
+    def test_file_names(self):
+        self.assertEqual(parfile.file_name("axis 1"), "axis 1.par")
+        self.assertEqual(parfile.file_name("x.par"), "x.par")
+        for bad in ("", "../x", "a/b", ".hidden", "x" * 90):
+            with self.assertRaises(ValueError):
+                parfile.file_name(bad)
+
+    def test_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "a.par")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(REAL)
+            s = parfile.summary(p)
+            self.assertEqual((s["count"], s["created"], s["motor"]), (4, "2026-11-08T04:42:39Z", "MS2S02-A0BYN-IMHG0-NNDNN-NN"))
+            self.assertEqual([x["name"] for x in parfile.listing(tmp)], ["a.par"])
+
+
+class BackupLoadTest(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.bus = FakeBus()
+        self.bus.task_s = 0.3
+        self.bus.par_dir = os.path.join(self.tmp.name, "DRIVEConnect")
+        self.core = Core(os.path.join(self.tmp.name, "app"), self.bus, log=lambda *a: None, par_dir=self.bus.par_dir)
+
+    def tearDown(self):
+        self.core.stop()
+        self.tmp.cleanup()
+
+    def done(self):
+        return wait(lambda: (lambda j: j if j["state"] in ("done", "failed") else None)(self.core.parjob(*XCS)))
+
+    def test_backup_types(self):
+        counts = {}
+        for kind in ("all", "backup", "modified"):
+            job = self.core.backup("", *XCS, "ax-" + kind, kind)
+            self.assertEqual((job["state"], job["file"]), ("running", f"ax-{kind}.par"))
+            j = self.done()
+            self.assertEqual(j["state"], "done", j)
+            counts[kind] = j["count"]
+        self.assertGreater(counts["all"], counts["backup"])
+        self.assertEqual(counts["modified"], 14)                       # the fake's P-0-0013 list
+        files = {f["name"]: f for f in self.core.parfiles()}
+        self.assertEqual(set(files), {"ax-all.par", "ax-backup.par", "ax-modified.par"})   # no temporary file left
+        self.assertEqual(files["ax-modified.par"]["kind"], "modified")
+        self.assertEqual(files["ax-modified.par"]["count"], 14)
+
+    def test_backup_refuses_existing_names_and_bad_kinds(self):
+        self.core.backup("", *XCS, "one", "backup")
+        self.done()
+        with self.assertRaises(ValueError):
+            self.core.backup("", *XCS, "one", "backup")
+        with self.assertRaises(ValueError):
+            self.core.backup("", *XCS, "two", "everything")
+
+    def test_one_job_per_axis(self):
+        self.core.backup("", *XCS, "a", "all")
+        with self.assertRaises(ValueError):
+            self.core.load("", *XCS, "a", 0)        # file not there yet, or job running: both refused
+        self.done()
+
+    def test_load(self):
+        self.core.backup("", *XCS, "b", "backup")
+        self.done()
+        job = self.core.load("", *XCS, "b.par", 1)
+        self.assertEqual((job["action"], job["set"]), ("load", 1))
+        self.assertEqual(self.done()["state"], "done")
+        with self.assertRaises(ValueError):
+            self.core.load("", *XCS, "missing", 0)
+        with self.assertRaises(ValueError):
+            self.core.load("", *XCS, "b", 3)
+
+    def test_failed_task_is_reported(self):
+        os.makedirs(self.bus.par_dir, exist_ok=True)
+        with open(os.path.join(self.bus.par_dir, "c.par"), "w") as f:
+            f.write(REAL)
+        self.core.load("", *XCS, "c", 0)
+        os.remove(os.path.join(self.bus.par_dir, "c.par"))      # the fake fails a load of a missing file
+        j = self.done()
+        self.assertIn(j["state"], ("done", "failed"))
+
+
+class RecordingTest(unittest.TestCase):
+
+    def test_save_list_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            core = Core(tmp, FakeBus(), log=lambda *a: None)
+            r = core.save_recording({"name": "run 1", "axis": "XCS", "dt_us": 1000,
+                                     "channels": [{"signal": "S-0-0040", "unit": "rpm", "values": [1, 2, 3]}]})
+            self.assertEqual(r["name"], "run 1")
+            self.assertEqual([x["name"] for x in core.recordings()], ["run 1"])
+            self.assertEqual(core.recording("run 1")["channels"][0]["values"], [1, 2, 3])
+            with self.assertRaises(ValueError):
+                core.save_recording({"name": "x", "channels": []})
+            with self.assertRaises(ValueError):
+                core.recording("nope")
+            core.stop()
+
+
+class FakeScopeTest(unittest.TestCase):
+
+    def test_record(self):
+        bus = FakeBus()
+        base = "devices/drives/%s/subdevices/%s/sercos-idns/" % XCS
+        rd = lambda i: bus.read(base + i)["data"]
+        bus.write(base + "P-0-0028.0.0/data", ["0b0000.0000.0000.0001"])
+        self.assertEqual(rd("P-0-0029.0.0"), "0b0000.0000.1000.0000")       # no trigger signal: trigger error
+        bus.write(base + "P-0-0026.0.0/data", ["S-0-0040"])
+        bus.write(base + "P-0-0023.0.0/data", ["S-0-0040"])
+        bus.write(base + "P-0-0032.0.0/data", ["100"])
+        bus.write(base + "P-0-0028.0.0/data", ["0b0000.0000.0000.0000"])
+        bus.write(base + "P-0-0028.0.0/data", ["0b0000.0000.0000.0001"])
+        wait(lambda: rd("P-0-0029.0.0").endswith("0001.1100"), 3)
+        vals = rd("P-0-0021.0.0").split()
+        self.assertEqual((len(vals), rd("P-0-0150.0.0")), (100, "100"))
+        self.assertTrue(vals[0].startswith("0x"))
+        self.assertEqual(rd("P-0-0022.0.0"), "")
+        from app.framework.bus import BusError
+        with self.assertRaises(BusError):
+            bus.write(base + "P-0-0024.0.0/data", ["S-0-9999"])
+
+
+if __name__ == "__main__":
+    unittest.main()

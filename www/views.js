@@ -122,6 +122,9 @@ function openDialog(id) {
   if (id === "measuring") return openMeasuring();
   if (id === "loops") return openLoops();
   if (id === "power") return openPower();
+  if (id === "commissioning") return openCommissioning();
+  if (id === "backup") return openBackup();
+  if (id === "scope") return openScope();
   return openOverview();
 }
 

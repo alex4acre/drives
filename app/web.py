@@ -15,6 +15,12 @@ static files and the active configuration's load/save hooks: app/framework/web.p
   POST /axes/<drive>/<sub>/clear-error            C0500 (S-0-0099)
   GET  /axes/<drive>/<sub>/search?q=              IDNs matching IDN, name or last read value
   GET/POST/DELETE /axes/<drive>/<sub>/read-all    status / start / cancel reading all parameters in the background
+  GET  /parfiles                                  parameter files in DRIVE Connect's folder (active configuration)
+  POST /axes/<drive>/<sub>/backup                 {"name", "kind": all|backup|modified} save the axis to a file
+  POST /axes/<drive>/<sub>/load                   {"name", "set": 0..2} load a file into the axis
+  GET  /axes/<drive>/<sub>/parjob                 state of the last backup / load of the axis
+  GET  /recordings, POST /recordings              saved oscilloscope recordings (app data)
+  GET  /recordings/<name>
 """
 
 import app
@@ -44,6 +50,13 @@ class RequestHandler(ApiHandler):
         ("GET", AXIS + r"/read-all", "get_read_all"),
         ("POST", AXIS + r"/read-all", "post_read_all"),
         ("DELETE", AXIS + r"/read-all", "delete_read_all"),
+        ("GET", r"/parfiles", "get_parfiles"),
+        ("POST", AXIS + r"/backup", "post_backup"),
+        ("POST", AXIS + r"/load", "post_load"),
+        ("GET", AXIS + r"/parjob", "get_parjob"),
+        ("GET", r"/recordings", "get_recordings"),
+        ("POST", r"/recordings", "post_recording"),
+        ("GET", r"/recordings/([^/]+)", "get_recording"),
     ]
 
     def get_state(self):
@@ -94,6 +107,29 @@ class RequestHandler(ApiHandler):
 
     def delete_read_all(self, drv, sub):
         self.send_json(200, core.cancel_read_all(drv, sub))
+
+    def get_parfiles(self):
+        self.send_json(200, core.parfiles())
+
+    def post_backup(self, drv, sub):
+        body = self.read_json()
+        self.send_json(202, core.backup(self.token(), drv, sub, body.get("name", ""), body.get("kind", "")))
+
+    def post_load(self, drv, sub):
+        body = self.read_json()
+        self.send_json(202, core.load(self.token(), drv, sub, body.get("name", ""), body.get("set", 0)))
+
+    def get_parjob(self, drv, sub):
+        self.send_json(200, core.parjob(drv, sub))
+
+    def get_recordings(self):
+        self.send_json(200, core.recordings())
+
+    def post_recording(self):
+        self.send_json(200, core.save_recording(self.read_json()))
+
+    def get_recording(self, name):
+        self.send_json(200, core.recording(name))
 
     # --- active configuration --------------------------------------------------------------------
 

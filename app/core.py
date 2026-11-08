@@ -18,6 +18,7 @@ DRIVE Connect 4.6.3 as read on the X3 (2026-11-06; the R911417369 manual shows a
 User actions run with the user's token (bus.session); the background job uses its own client without a token.
 """
 
+import json
 import os
 import queue
 import re
@@ -26,6 +27,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from app import drive as d
+from app import parfile
 from app.framework.appdata import JsonFile
 from app.framework.bus import BusError
 
@@ -63,6 +65,7 @@ class Axis:
         self.idns = None            # sorted list, once browsed
         self.params = {}            # idn -> last param dict
         self.job = {"state": "idle", "done": 0, "total": 0, "errors": 0, "started": None, "finished": None}
+        self.parjob = {"state": "idle"}     # the last parameter file backup / load (DRIVE Connect task)
 
 
 class Pool:
@@ -94,7 +97,8 @@ class Pool:
 
 class Core:
 
-    def __init__(self, data_dir: str, bus, log=print, background_bus=None, read_buses=None, background_buses=None):
+    def __init__(self, data_dir: str, bus, log=print, background_bus=None, read_buses=None, background_buses=None,
+                 par_dir=None):
         self.bus = bus                                   # browse, writes, commands (with the user's token)
         self.bg_bus = background_bus or bus
         self.reads = Pool(read_buses or [bus], "read")                       # user reads, with the user's token
@@ -104,6 +108,10 @@ class Core:
         self.lock = threading.Lock()
         self.axes = {}              # (drive, sub) -> Axis
         self._stop = threading.Event()
+        # DRIVE Connect's file folder in the active configuration (its exports land there, imports are read from there)
+        self.par_dir = par_dir or os.path.join(os.path.dirname(data_dir), "DRIVEConnect")
+        self.rec_dir = os.path.join(data_dir, "recordings")         # saved oscilloscope recordings
+        self.index = os.path.join(data_dir, "parfiles.json")         # backup type and axis of the files made here
 
     @property
     def config(self) -> dict:
@@ -376,3 +384,195 @@ class Core:
             if ax.job["state"] == "running":
                 ax.job["state"] = "cancelled"
             return dict(ax.job)
+
+    # --- parameter files (DRIVE Connect export-parameter / import-parameter) -------------------------------------
+    #
+    # Read on the X3 (DRIVE Connect 4.6.3, 2026-11-07): both are "Program" nodes on the drive and on each subdevice.
+    #   create export-parameter {"fileName": "x.par", "backupType": "All" | "Backup"} -> "exppar_1" (task id)
+    #   create import-parameter {"fileName": "x.par", "setIndex": 0..2}
+    #   read <node> -> {"Tasks": [{id, state pending|running|done|failed, progress, progressInfo
+    #                   "P-0-0250.0.1: 302/545", result {mainDiagnosisCode, detailedDiagnosisCode, moreInfo}}]}
+    # There is no "Modified" type: it is an "All" export filtered by P-0-0013 here (app/parfile.py).
+
+    KINDS = {"all": "All", "backup": "Backup", "modified": "All"}
+
+    def _index(self) -> dict:
+        try:
+            with open(self.index, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def _index_add(self, name, entry):
+        idx = self._index()
+        idx[name] = entry
+        os.makedirs(os.path.dirname(self.index), exist_ok=True)
+        with open(self.index + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(idx, f, indent=2)
+        os.replace(self.index + ".tmp", self.index)
+
+    def parfiles(self) -> list:
+        idx = self._index()
+        return [dict(f, **{k: v for k, v in idx.get(f["name"], {}).items() if k in ("kind", "drive", "sub")})
+                for f in parfile.listing(self.par_dir)]
+
+    def parjob(self, drive, sub) -> dict:
+        ax = self.axis(drive, sub)
+        with ax.lock:
+            return dict(ax.parjob)
+
+    def _start_parjob(self, drive, sub, job, target):
+        ax = self.axis(drive, sub)
+        with ax.lock:
+            if ax.parjob.get("state") == "running":
+                raise ValueError(f"a {ax.parjob.get('action')} of this axis is still running")
+            ax.parjob = dict(job, state="running", progress=0, info="starting", started=time.time(), finished=None)
+        threading.Thread(target=self._run_parjob, args=(drive, sub, target), daemon=True,
+                         name=f"parjob {drive}/{sub}").start()
+        return self.parjob(drive, sub)
+
+    def _run_parjob(self, drive, sub, target):
+        ax = self.axis(drive, sub)
+        try:
+            extra = target() or {}
+            with ax.lock:
+                ax.parjob.update(extra, state="done", progress=100, info="", finished=time.time())
+        except Exception as e:                       # a job's error is shown on its page
+            with ax.lock:
+                ax.parjob.update(state="failed", error=str(e), finished=time.time())
+            self.log(f"{ax.parjob.get('action')} {drive}/{sub}: {e}")
+
+    def _task(self, drive, sub, node, value, timeout_s=600.0):
+        """Create a DRIVE Connect task and wait for it; progress goes into the axis's parjob."""
+        ax = self.axis(drive, sub)
+        path = f"{self.axis_path(drive, sub)}/{node}"
+        bus = self.bg_bus
+        tid = bus.create(path, value)
+        end = time.monotonic() + timeout_s
+        while True:
+            if self._stop.is_set():
+                raise RuntimeError("the app is stopping")
+            raw = bus.read(path)
+            tasks = (raw or {}).get("Tasks") or [] if isinstance(raw, dict) else []
+            task = next((t for t in tasks if t.get("id") == tid), None) or (tasks[-1] if len(tasks) == 1 else None)
+            if task:
+                with ax.lock:
+                    ax.parjob.update(progress=task.get("progress", 0), info=task.get("progressInfo", ""))
+                if task.get("state") == "done":
+                    return task
+                if task.get("state") == "failed":
+                    r = task.get("result") or {}
+                    more = ", ".join(f"{m.get('key')}: {m.get('value')}" for m in r.get("moreInfo") or [])
+                    raise RuntimeError(f"DRIVE Connect: {node} failed (diagnosis 0x{int(r.get('mainDiagnosisCode') or 0):08X}"
+                                       f"{', ' + more if more else ''})")
+            if time.monotonic() > end:
+                raise RuntimeError(f"DRIVE Connect: {node} did not finish in {timeout_s:.0f} s")
+            time.sleep(0.5)
+
+    def _wait_file(self, path, timeout_s=10.0):
+        end = time.monotonic() + timeout_s
+        while not os.path.isfile(path):
+            if time.monotonic() > end:
+                raise RuntimeError(f"DRIVE Connect reported the export done, but {os.path.basename(path)} is not in "
+                                   f"{self.par_dir}")
+            time.sleep(0.25)
+
+    def backup(self, token, drive, sub, name, kind) -> dict:
+        """Save the axis's parameters to a file in DRIVE Connect's folder: kind all | backup | modified."""
+        if kind not in self.KINDS:
+            raise ValueError('"kind" must be all, backup or modified')
+        name = parfile.file_name(name)
+        target = os.path.join(self.par_dir, name)
+        if os.path.exists(target):
+            raise ValueError(f"{name} exists already: choose another name")
+        self.axis_path(drive, sub)
+        changed = None
+        if kind == "modified":           # read with the user's token: the job itself runs without one
+            p = self.read_params(token, drive, sub, ["P-0-0013"])[0]
+            if "error" in p:
+                raise ValueError("P-0-0013 (parameters not at their default) is not readable: " + p["error"])
+            changed = [x for x in str(p["value"]).split() if parfile.IDN.match(x)]
+
+        def run():
+            if kind != "modified":
+                self._task(drive, sub, "export-parameter", {"fileName": name, "backupType": self.KINDS[kind]})
+                self._wait_file(target)
+                count = parfile.summary(target).get("count")
+            else:
+                tmp = f".de-tmp-{int(time.time())}.par"
+                tmp_path = os.path.join(self.par_dir, tmp)
+                try:
+                    self._task(drive, sub, "export-parameter", {"fileName": tmp, "backupType": "All"})
+                    self._wait_file(tmp_path)
+                    with open(tmp_path, encoding="utf-8") as f:
+                        text, count = parfile.modified(f.read(), changed)
+                    with open(target + ".tmp", "w", encoding="utf-8") as f:
+                        f.write(text)
+                    os.replace(target + ".tmp", target)
+                finally:
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+            self._index_add(name, {"kind": kind, "drive": drive, "sub": sub, "made": time.time()})
+            return {"count": count}
+        return self._start_parjob(drive, sub, {"action": "backup", "kind": kind, "file": name}, run)
+
+    def load(self, token, drive, sub, name, set_index=0) -> dict:
+        """Load a file from DRIVE Connect's folder into the axis (parameter set 0..2)."""
+        name = parfile.file_name(name)
+        if not os.path.isfile(os.path.join(self.par_dir, name)):
+            raise ValueError(f"{name} is not in DRIVE Connect's folder")
+        if isinstance(set_index, bool) or not isinstance(set_index, int) or not 0 <= set_index <= 2:
+            raise ValueError('"set" must be 0, 1 or 2')
+        self.axis_path(drive, sub)
+
+        def run():
+            self._task(drive, sub, "import-parameter", {"fileName": name, "setIndex": set_index})
+            ax = self.axis(drive, sub)
+            with ax.lock:
+                ax.params.clear()                    # the cached values are old now
+        return self._start_parjob(drive, sub, {"action": "load", "file": name, "set": set_index}, run)
+
+    # --- oscilloscope recordings (app data) ------------------------------------------------------------------
+
+    def recordings(self) -> list:
+        out = []
+        try:
+            names = os.listdir(self.rec_dir)
+        except FileNotFoundError:
+            return []
+        for n in names:
+            if not n.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(self.rec_dir, n), encoding="utf-8") as f:
+                    r = json.load(f)
+            except (OSError, ValueError):
+                continue
+            out.append({"name": n[:-5], "saved": r.get("saved"), "axis": r.get("axis", ""),
+                        "channels": [c.get("signal", "") for c in r.get("channels") or []]})
+        return sorted(out, key=lambda x: -(x["saved"] or 0))
+
+    def recording(self, name) -> dict:
+        name = parfile.file_name(name)[:-4]
+        try:
+            with open(os.path.join(self.rec_dir, name + ".json"), encoding="utf-8") as f:
+                return json.load(f)
+        except FileNotFoundError:
+            raise ValueError(f"no recording {name!r}") from None
+
+    def save_recording(self, rec: dict) -> dict:
+        if not isinstance(rec, dict) or not isinstance(rec.get("channels"), list) or not rec["channels"]:
+            raise ValueError('a recording needs "channels"')
+        name = parfile.file_name(str(rec.get("name") or time.strftime("scope-%Y%m%d-%H%M%S")))[:-4]
+        rec = dict(rec, name=name, saved=time.time())
+        text = json.dumps(rec)
+        if len(text) > 4_000_000:
+            raise ValueError("recording too large")
+        os.makedirs(self.rec_dir, exist_ok=True)
+        path = os.path.join(self.rec_dir, name + ".json")
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(path + ".tmp", path)
+        return {"name": name, "saved": rec["saved"]}

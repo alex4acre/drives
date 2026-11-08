@@ -278,3 +278,44 @@ table.de-conn tr:last-child td { border-bottom: 0; }
 .de-kv { display: inline-block; margin-right: 18px; white-space: nowrap; }
 .de-kv .k { color: var(--muted); }
 @media (max-width: 900px) { .de-grid { grid-template-columns: minmax(0, 1fr); } .de-kv { white-space: normal; } }
+
+/* --- tools: commissioning, backup, oscilloscope ------------------------------------------------------ */
+.de-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 11px; line-height: 16px;
+  font-weight: 500; background: var(--info-bg); color: var(--accent); vertical-align: middle; }
+table.de-t td > button, .de-btnrow button { height: 26px; padding: 0 12px; }
+.de-btnrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.de-btnrow .de-box { width: auto; flex: 1 1 160px; }
+.de-btnrow .de-select { width: auto; flex: 1 1 200px; }
+.de-progress { display: flex; gap: 10px; align-items: center; }
+.de-progress progress { width: 160px; flex: none; }
+.de-steps { margin: 0 0 12px; }
+.de-steplist { display: flex; flex-wrap: wrap; gap: 4px 18px; list-style: none; margin: 0; padding: 0; }
+.de-steplist li .linkbtn { color: var(--muted); }
+.de-steplist li.done .linkbtn { color: var(--text); }
+.de-steplist li.on .linkbtn { color: var(--accent); font-weight: 600; text-decoration: underline; }
+.de-stepbar { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
+.de-stepinfo { flex: 1; color: var(--muted); }
+table.de-conn tbody tr[onclick], #bk-files tbody tr { cursor: pointer; }
+#bk-files tbody tr:hover td { background: var(--hover); }
+
+/* oscilloscope: categorical slots 1-4 of the dataviz reference palette (light surface) */
+:root { --ch1: #2a78d6; --ch2: #eb6834; --ch3: #1baf7a; --ch4: #eda100; }
+.scope-chart { width: 100%; overflow: hidden; cursor: crosshair; }
+.scope-chart svg { display: block; }
+.scope-lane { border-bottom: 1px solid var(--row); }
+.scope-grid { stroke: var(--row); stroke-width: 1; }
+.scope-trig { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
+.scope-tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.scope-title { fill: var(--text); font-size: 12px; font-weight: 500; }
+.scope-line { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.scope-cross { stroke: var(--text); stroke-width: 1; opacity: .5; }
+.scope-dot { stroke: var(--card); stroke-width: 2; }
+.ch1 { stroke: var(--ch1); } .ch2 { stroke: var(--ch2); } .ch3 { stroke: var(--ch3); } .ch4 { stroke: var(--ch4); }
+.scope-key.ch1, .scope-dot.ch1 { fill: var(--ch1); } .scope-key.ch2, .scope-dot.ch2 { fill: var(--ch2); }
+.scope-key.ch3, .scope-dot.ch3 { fill: var(--ch3); } .scope-key.ch4, .scope-dot.ch4 { fill: var(--ch4); }
+.scope-key { stroke: none; }
+.scope-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; }
+.scope-sw.ch1 { background: var(--ch1); } .scope-sw.ch2 { background: var(--ch2); }
+.scope-sw.ch3 { background: var(--ch3); } .scope-sw.ch4 { background: var(--ch4); }
+.scope-table { margin-top: 8px; }
+.scope-table caption { text-align: left; color: var(--muted); padding: 4px 0; caption-side: top; }

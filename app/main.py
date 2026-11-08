@@ -31,7 +31,11 @@ def main():
 
     from app.dlbus import attach
     # DRIVE Connect's nodes need readOutType, and parallel reads (app/dlbus.py); background reads never get a user token
-    core = Core(data_dir, log=rt.log, **attach(dl))
+    # DRIVE Connect keeps parameter files in its folder of the active configuration; outside the snap a local folder
+    par_dir = os.path.join(os.path.dirname(data_dir) if rt.in_snap else data_dir, "DRIVEConnect")
+    if dl.fake:
+        dl.bus.par_dir = par_dir                 # the fake export/import uses the same folder
+    core = Core(data_dir, log=rt.log, par_dir=par_dir, **attach(dl))
     rt.at_stop(core.stop)
     if dl.provider is not None:
         from app.framework.provider import NodeRegistry

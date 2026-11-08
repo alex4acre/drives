@@ -166,6 +166,7 @@ async function fillAxis(drv, ax, ul) {
   const have = new Set(idns);
   for (const [label, title, open] of [
     ["Overview", "Device and axis overview: type plate, connectors, state, live actual values", () => openOverview()],
+    ["Commissioning", "The essential parameters for putting the axis into operation: on one page or step by step", () => openDialog("commissioning")],
     ["Scaling", "Dialog: units of position, velocity, acceleration, torque; gear and feed constant", () => openDialog("scaling")],
     ["Limits", "Motion limit values and current limitation", () => openDialog("limits")],
     ["Master communication", "EtherCAT state, timing, control and status word, process data", () => openDialog("mastercomm")],
@@ -173,6 +174,8 @@ async function fillAxis(drv, ax, ul) {
     ["Measuring systems", "Encoders: type, evaluation, gearbox, homed state, monitoring", () => openDialog("measuring")],
     ["Drive control loops", "Velocity and position controller, feedforward, filters, following error", () => openDialog("loops")],
     ["Power supply", "Mains, DC bus, braking resistor, power and energy", () => openDialog("power")],
+    ["Parameter backup", "Save the parameters to a file on the controller (all, backup, modified) or load a file", () => openDialog("backup")],
+    ["Oscilloscope", "Record up to 4 drive signals with a trigger and show them as a chart", () => openDialog("scope")],
   ]) {
     const n = node(label, { depth: 2, leaf: true, title, onclick: (_, row) => { selectAxis(drv, ax, row.closest("li").parentElement.previousElementSibling, true); markSelected(row); open(); } });
     n.firstChild.dataset.page = label.toLowerCase();
