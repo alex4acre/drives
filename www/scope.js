@@ -3,9 +3,10 @@
 // oscilloscope; the first axis (the lead) holds the trigger, the app triggers the others when the lead has triggered
 // (P-0-0136) and puts every trace on one time axis by the drives' trigger times (P-0-0035.0.1). The backend runs the
 // recording (app/scope.py: POST/GET/DELETE /scope, POST /scope/trigger, GET /scope/recording); this page sets it up,
-// shows its state and draws the result: one lane per channel, shared time axis (0 = the lead's trigger), a crosshair,
-// cursors A and B with Δt, values and min/max/mean between them, saved recordings.
-// Uses el/api/banner/$ (app.js, framework), gb/tRow/deGrid (de.js), deOpenBox/fmtTime/deSelectRow (pages-tools.js).
+// shows its state and draws the result: every channel in one uPlot chart (www/lib/uplot, each channel its own scale, box
+// and wheel zoom, channels on/off), time 0 = the lead's trigger, cursors A and B with Δt, values and min/max/mean between
+// them, saved recordings.
+// Uses el/api/banner/$ (app.js, framework), gb/tRow/deGrid (de.js), deOpenBox/fmtTime/deSelectRow (pages-tools.js), uPlot.
 
 "use strict";
 
@@ -17,6 +18,9 @@ const SCO = {
   job: { state: "idle" },
   rec: null,             // version 2: { t_from_ms, t_to_ms, channels: [{ axis, channel, signal, name, unit, dt_us, t0_ms, values }] }
   cur: { A: null, B: null, place: "A", hover: null },
+  plot: null,            // the uPlot chart
+  view: {},              // { rec, hide: Set of channel indexes, yaxis, x, y }: zoom and choices for the recording shown
+  cells: [],             // the table's Value cells
   gen: 0,
 };
 const SC_OFF = "S-0-0000";
@@ -191,9 +195,15 @@ function openScopePage(pre) {
     place.appendChild(lab);
   }
   const clear = el("button", "linkbtn", "Clear cursors");
-  clear.onclick = () => { SCO.cur.A = SCO.cur.B = null; scDraw(); };
+  clear.title = "Remove cursors A and B";
+  clear.onclick = () => { SCO.cur.A = SCO.cur.B = null; scRefresh(); };
+  const all = el("button", "linkbtn", "Show all");
+  all.id = "sc-reset";
+  all.title = "Zoom out to the whole recording (same as a double-click in the chart)";
+  all.onclick = scShowAll;
+  const hint = el("span", "muted sc-hint", "Drag a box to zoom · wheel: time · Shift + wheel: values · double-click: all");
   const curRow = el("div", "de-btnrow sc-currow");
-  curRow.append(place, clear);
+  curRow.append(place, clear, all, hint);
   const readout = el("div", "scope-readout");
   readout.id = "scope-readout";
 
@@ -266,7 +276,10 @@ function openScopePage(pre) {
   refreshRecs();
   scDraw();
   scPoll(gen, true);
-  window.onresize = () => { if ($("scope-chart")) scDraw(); };
+  window.onresize = () => {
+    const box = $("scope-chart");
+    if (box && SCO.plot) SCO.plot.setSize({ width: Math.max(320, box.clientWidth), height: SC_H });
+  };
 }
 
 // label | control | unit (the layout of every page)
@@ -456,128 +469,322 @@ function scV2(rec) {
   return { ...rec, version: 2, t_from_ms: t0, t_to_ms: t0 + ((n - 1) * dt) / 1000, axes: [{ label: rec.axis || "" }], channels };
 }
 
-// --- chart ---------------------------------------------------------------------------------------------------------------
+// --- chart (uPlot 1.6.32, www/lib/uplot) ---------------------------------------------------------------------------------
+// One chart for every channel (user 2026-11-08). Each channel has its own vertical scale, fitted to the full height (classic
+// scope); the y axis shows the scale of the channel picked in the table ("Y axis"), the table gives every channel's values.
+// Drag a box: zoom time and values. Mouse wheel: zoom time around the pointer; Shift + wheel: zoom the values.
+// Double-click or "Show all": the whole recording. A click places a cursor. "Show" turns a channel on or off.
 
-const LANE_H = 120;
-const PAD = { l: 72, r: 16, t: 22, b: 6 };
-const NS = "http://www.w3.org/2000/svg";
-const sv = (tag, attrs) => {
-  const e = document.createElementNS(NS, tag);
-  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
-  return e;
-};
+const SC_H = 420;          // chart height in px
+const SC_COLORS = 8;       // categorical slots 1-8 (style.css --ch1..--ch8); channels 9+ repeat them dashed
 const nice = (x) => {
   if (!Number.isFinite(x)) return "–";
   if (x === 0) return "0";
   const a = Math.abs(x);
   return a >= 1000 ? x.toFixed(0) : a >= 10 ? x.toFixed(1) : a >= 1 ? x.toFixed(2) : x.toFixed(4);
 };
+const scCss = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const scColor = (i) => scCss(`--ch${(i % SC_COLORS) + 1}`) || "#2a78d6";
+const scDash = (i) => (i >= SC_COLORS ? [6, 4] : undefined);
 // the channel's sample nearest to t (ms), or -1 outside it
 function scIndex(c, t) {
   const i = Math.round(((t - c.t0_ms) * 1000) / c.dt_us);
   return i >= 0 && i < c.values.length ? i : -1;
 }
 const scAt = (c, t) => { const i = scIndex(c, t); return i < 0 ? NaN : c.values[i]; };
+const scMinMax = (vs) => vs.reduce(([lo, hi], v) => [Math.min(lo, v), Math.max(hi, v)], [Infinity, -Infinity]);
+
+// a channel's scale: its values over the full height, 5 % space above and below
+function scFit(c) {
+  let [lo, hi] = scMinMax(c.values.filter(Number.isFinite));
+  if (!Number.isFinite(lo)) [lo, hi] = [0, 1];
+  if (hi === lo) { hi += 1; lo -= 1; }
+  const pad = (hi - lo) * 0.05;
+  return [lo - pad, hi + pad];
+}
+
+// every channel on one time array: the union of the sample times (axes have their own offsets), null where a channel has none
+function scJoin(chs) {
+  const times = (c) => c.values.map((_, i) => c.t0_ms + (i * c.dt_us) / 1000);
+  const groups = new Map();
+  for (const c of chs) {
+    const k = `${c.t0_ms}|${c.dt_us}|${c.values.length}`;
+    if (!groups.has(k)) groups.set(k, times(c));
+  }
+  let xs = [...groups.values()][0];
+  if (groups.size > 1) {
+    xs = [];
+    for (const t of [].concat(...groups.values()).sort((a, b) => a - b)) if (!xs.length || t - xs[xs.length - 1] > 1e-6) xs.push(t);
+  }
+  const ys = chs.map((c) => {
+    const out = new Array(xs.length).fill(null);
+    let j = 0;
+    c.values.forEach((v, i) => {
+      const t = c.t0_ms + (i * c.dt_us) / 1000;
+      while (j < xs.length - 1 && xs[j] < t - 1e-6) j++;
+      if (Number.isFinite(v)) out[j] = v;
+    });
+    return out;
+  });
+  return [xs, ...ys];
+}
+
+// px between two of a channel's values at the current zoom
+function scPx(u, c) {
+  const span = u.scales.x.max - u.scales.x.min;
+  return span > 0 ? (c.dt_us / 1000 / span) * (u.bbox.width / (window.devicePixelRatio || 1)) : 0;
+}
 
 function scDraw() {
   const box = $("scope-chart");
   const read = $("scope-readout");
   if (!box) return;
+  const rec = SCO.rec;
+  // keep the zoom when the chart is drawn again for the same recording (Y axis changed, page opened again)
+  if (SCO.plot) {
+    if (SCO.view.rec === rec) {
+      SCO.view.x = [SCO.plot.scales.x.min, SCO.plot.scales.x.max];
+      SCO.view.y = Object.fromEntries(Object.keys(SCO.plot.scales).filter((k) => k !== "x").map((k) => [k, [SCO.plot.scales[k].min, SCO.plot.scales[k].max]]));
+    }
+    SCO.plot.destroy();
+    SCO.plot = null;
+  }
   box.replaceChildren();
   read.replaceChildren();
-  const rec = SCO.rec;
   if (!rec || !rec.channels.length) {
     box.appendChild(el("p", "muted", "No recording yet: add axes, choose signals and a trigger, then Start."));
     return;
   }
-  const W = Math.max(320, box.clientWidth || 800);
-  const from = rec.t_from_ms, to = rec.t_to_ms > from ? rec.t_to_ms : from + 1;
-  const plotW = W - PAD.l - PAD.r;
-  const xOf = (t) => PAD.l + ((t - from) / (to - from)) * plotW;
-  const tOf = (x) => from + ((x - PAD.l) / plotW) * (to - from);
-  const lanes = [];
-  rec.channels.forEach((c, li) => {
-    const vals = c.values.filter(Number.isFinite);
-    let lo = vals.length ? Math.min(...vals) : 0;
-    let hi = vals.length ? Math.max(...vals) : 1;
-    if (hi === lo) { hi += 1; lo -= 1; }
-    const H = LANE_H;
-    const yOf = (v) => PAD.t + (1 - (v - lo) / (hi - lo)) * (H - PAD.t - PAD.b);
-    const ch = `ch${((c.channel || li + 1) - 1) % 4 + 1}`;
-    const s = sv("svg", { width: W, height: H, class: "scope-lane", role: "img",
-      "aria-label": `${c.axis} channel ${c.channel}: ${c.name} (${c.signal}), ${nice(lo)} to ${nice(hi)} ${c.unit}` });
-    for (const v of [lo, (lo + hi) / 2, hi]) {
-      s.appendChild(sv("line", { x1: PAD.l, x2: W - PAD.r, y1: yOf(v), y2: yOf(v), class: "scope-grid" }));
-      const t = sv("text", { x: PAD.l - 6, y: yOf(v) + 4, class: "scope-tick", "text-anchor": "end" });
-      t.textContent = nice(v);
-      s.appendChild(t);
-    }
-    if (from <= 0 && to >= 0) s.appendChild(sv("line", { x1: xOf(0), x2: xOf(0), y1: PAD.t, y2: H - PAD.b, class: "scope-trig" }));
-    // straight lines from value to value (no smoothing); a dot on every value once they are 5 px or more apart
-    const pts = [];
-    c.values.forEach((v, i) => { if (Number.isFinite(v)) pts.push([xOf(c.t0_ms + (i * c.dt_us) / 1000), yOf(v)]); });
-    s.appendChild(sv("polyline", { points: pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "), class: `scope-line ${ch}` }));
-    if (pts.length > 1 && (pts[pts.length - 1][0] - pts[0][0]) / (pts.length - 1) >= 5) {
-      for (const [x, y] of pts) s.appendChild(sv("circle", { cx: x.toFixed(1), cy: y.toFixed(1), r: 2, class: `scope-pt ${ch}` }));
-    }
-    const title = sv("text", { x: PAD.l, y: 14, class: "scope-title" });
-    title.textContent = `${c.axis ? c.axis + " · " : ""}Ch ${c.channel} · ${c.name} (${c.signal})${c.unit ? " in " + c.unit : ""}`;
-    s.appendChild(sv("rect", { x: PAD.l - 14, y: 5, width: 10, height: 10, rx: 2, class: `scope-key ${ch}` }));
-    s.appendChild(title);
-    const curs = {};
-    for (const k of ["A", "B"]) {
-      const t = SCO.cur[k];
-      if (t === null) continue;
-      s.appendChild(sv("line", { x1: xOf(t), x2: xOf(t), y1: PAD.t, y2: H - PAD.b, class: "sc-cur" }));
-      if (li === 0) {
-        const lab = sv("text", { x: xOf(t) + 3, y: PAD.t + 10, class: "sc-curlab" });
-        lab.textContent = k;
-        s.appendChild(lab);
-      }
-      curs[k] = true;
-    }
-    const cross = sv("line", { y1: PAD.t, y2: H - PAD.b, class: "scope-cross", visibility: "hidden" });
-    const dot = sv("circle", { r: 4, class: `scope-dot ${ch}`, visibility: "hidden" });
-    s.append(cross, dot);
-    lanes.push({ c, yOf, cross, dot });
-    box.appendChild(s);
-  });
-  // time axis
-  const ax = sv("svg", { width: W, height: 28, class: "scope-axis", "aria-hidden": "true" });
-  for (let k = 0; k <= 8; k++) {
-    const t = from + (k / 8) * (to - from);
-    const x = xOf(t);
-    ax.appendChild(sv("line", { x1: x, x2: x, y1: 0, y2: 5, class: "scope-grid" }));
-    const tx = sv("text", { x, y: 18, class: "scope-tick", "text-anchor": k === 0 ? "start" : k === 8 ? "end" : "middle" });
-    tx.textContent = nice(t) + (k === 8 ? " ms" : "");
-    ax.appendChild(tx);
+  if (typeof uPlot === "undefined") {
+    box.appendChild(el("p", "bad", "The chart library (lib/uplot) did not load."));
+    return;
   }
-  box.appendChild(ax);
+  if (SCO.view.rec !== rec) SCO.view = { rec, hide: new Set(), yaxis: 0, x: null, y: null };
+  const v = SCO.view;
+  const chs = rec.channels;
+  v.yaxis = Math.min(v.yaxis, chs.length - 1);
+  const fits = chs.map(scFit);
+  const from = rec.t_from_ms, to = rec.t_to_ms > from ? rec.t_to_ms : from + 1;
+  const pr = window.devicePixelRatio || 1;
+  const font = getComputedStyle(document.body).fontFamily || "sans-serif";
+  const text = scCss("--text") || "#000", muted = scCss("--muted") || "#595e62", grid = scCss("--row") || "rgba(0,0,0,.12)";
+  const ya = chs[v.yaxis];
+  const ticks = (u, vals) => vals.map(nice);
+  // uPlot passes every new x range through range(): keep it, the full recording only when there is none yet
+  const scales = { x: { time: false, auto: false, range: (u, min, max) => (min === null || max === null ? [from, to] : [min, max]) } };
+  chs.forEach((c, i) => { scales["s" + i] = { auto: false, range: () => fits[i] }; });
 
-  // readout table: the values under the crosshair and at the cursors; statistics between the cursors (or over all)
+  let down = null;          // where the mouse button went down
+  const opts = {
+    width: Math.max(320, box.clientWidth || 800),
+    height: SC_H,
+    legend: { show: false },
+    scales,
+    series: [{ label: "ms" }, ...chs.map((c, i) => ({
+      label: `${c.axis ? c.axis + " · " : ""}${c.channel} ${c.name}`,
+      scale: "s" + i, stroke: scColor(i), width: 1.5, dash: scDash(i), spanGaps: true, show: !v.hide.has(i),
+      // straight lines from value to value; a dot on every value once they are 5 px or more apart
+      points: { show: (u) => scPx(u, c) >= 5, size: 5, width: 1, fill: scColor(i), stroke: scColor(i) },
+    }))],
+    axes: [
+      { stroke: muted, font: `11px ${font}`, labelFont: `12px ${font}`, label: "ms (0 = trigger of the lead)", labelSize: 22,
+        grid: { stroke: grid, width: 1 }, ticks: { stroke: grid, width: 1 }, values: ticks },
+      { scale: "s" + v.yaxis, stroke: muted, font: `11px ${font}`, labelFont: `12px ${font}`, size: 64, labelSize: 22,
+        label: ya.unit || ya.signal,
+        grid: { stroke: grid, width: 1 }, ticks: { stroke: grid, width: 1 }, values: ticks },
+    ],
+    cursor: {
+      // uPlot swallows the click that ends any drag; only a real box (pointer moved more than 4 px) should do that
+      drag: { x: true, y: true, setScale: true, dist: 5,
+        click: (u, e) => { if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) { e.stopPropagation(); e.stopImmediatePropagation(); } } },
+      bind: { dblclick: () => (e) => { e.preventDefault(); scShowAll(); return null; } },
+    },
+    hooks: {
+      draw: [scOverlay],
+      setCursor: [scHover],
+      setScale: [(u, k) => { if (k === "x") { box.dataset.from = u.scales.x.min; box.dataset.to = u.scales.x.max; } }],   // for the UI check
+    },
+  };
+  // the channel whose scale the y axis shows (the axis itself only carries the unit)
+  const yl = el("div", "sc-ylabel");
+  yl.id = "sc-ylabel";
+  const ysw = el("span", "scope-sw");
+  ysw.style.background = scColor(v.yaxis);
+  yl.append("Y axis: ", ysw, ` ${ya.axis ? ya.axis + " · " : ""}${ya.channel} · ${ya.name} (${ya.signal})${ya.unit ? " in " + ya.unit : ""}`);
+  box.appendChild(yl);
+  const u = new uPlot(opts, scJoin(chs), box);
+  u._sc = { from, to, fits, text, muted, pr, font };
+  SCO.plot = u;
+  if (v.x || v.y) {
+    u.batch(() => {
+      if (v.x) u.setScale("x", { min: v.x[0], max: v.x[1] });
+      for (const [k, [min, max]] of Object.entries(v.y || {})) if (u.scales[k]) u.setScale(k, { min, max });
+    });
+  }
+  box.dataset.yaxis = yl.textContent;
+  box.setAttribute("aria-label", `Oscilloscope chart: ${chs.length} channels, ${nice(to - from)} ms; the table below gives the values`);
+
+  // a click (not a drag) places the chosen cursor; the next click places B
+  u.over.addEventListener("mousedown", (e) => { down = [e.clientX, e.clientY]; });
+  u.over.addEventListener("click", (e) => {
+    if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;   // that was a box zoom
+    const t = u.posToVal(e.clientX - u.over.getBoundingClientRect().left, "x");
+    SCO.cur[SCO.cur.place] = t;
+    if (SCO.cur.place === "A") {
+      SCO.cur.place = "B";
+      const b = document.querySelector('#sc-place input[value="B"]');
+      if (b) b.checked = true;
+    }
+    scRefresh();
+  });
+  // mouse wheel: time around the pointer, never beyond the recording; Shift: every channel's values around the pointer
+  u.over.addEventListener("wheel", (e) => {
+    const d = e.deltaY || e.deltaX;
+    if (!d) return;
+    e.preventDefault();
+    const r = u.over.getBoundingClientRect();
+    const f = d < 0 ? 0.8 : 1.25;
+    if (e.shiftKey) {
+      u.batch(() => {
+        for (const k of Object.keys(u.scales).filter((k) => k !== "x")) {
+          const sc = u.scales[k];
+          const at = u.posToVal(e.clientY - r.top, k);
+          u.setScale(k, { min: at - (at - sc.min) * f, max: at + (sc.max - at) * f });
+        }
+      });
+      return;
+    }
+    const sc = u.scales.x;
+    const at = u.posToVal(e.clientX - r.left, "x");
+    const span = Math.min((sc.max - sc.min) * f, to - from);
+    let min = at - (at - sc.min) * (span / (sc.max - sc.min));
+    min = Math.max(from, Math.min(min, to - span));
+    u.setScale("x", { min, max: min + span });
+  }, { passive: false });
+
+  scTable();
+}
+
+// the whole recording: time and every channel's own scale
+function scShowAll() {
+  const u = SCO.plot;
+  if (!u) return;
+  const { from, to, fits } = u._sc;
+  u.batch(() => {
+    u.setScale("x", { min: from, max: to });
+    fits.forEach(([min, max], i) => u.setScale("s" + i, { min, max }));
+  });
+}
+
+function scRefresh() {
+  if (SCO.plot) SCO.plot.redraw(false);
+  scTable();
+}
+
+// trigger line (time 0) and cursors A/B on top of the traces
+function scOverlay(u) {
+  const { ctx } = u;
+  const { left, top, width, height } = u.bbox;
+  const { text, muted, pr, font } = u._sc;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(left, top, width, height);
+  ctx.clip();
+  const line = (t, color, dash, label) => {
+    const x = Math.round(u.valToPos(t, "x", true)) + 0.5;
+    if (x < left || x > left + width) return;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = pr;
+    ctx.setLineDash(dash.map((d) => d * pr));
+    ctx.beginPath();
+    ctx.moveTo(x, top);
+    ctx.lineTo(x, top + height);
+    ctx.stroke();
+    if (label) {
+      ctx.fillStyle = color;
+      ctx.font = `600 ${11 * pr}px ${font}`;
+      ctx.fillText(label, x + 4 * pr, top + 12 * pr);
+    }
+  };
+  line(0, muted, [4, 3], "");
+  for (const k of ["A", "B"]) if (SCO.cur[k] !== null) line(SCO.cur[k], text, [2, 2], k);
+  ctx.restore();
+}
+
+// the values under the pointer go into the table's Value column
+function scHover(u) {
+  const cells = SCO.cells || [];
+  const l = u.cursor.left;
+  const t = l === null || l === undefined || l < 0 ? null : u.posToVal(l, "x");
+  SCO.cur.hover = t;
+  SCO.rec.channels.forEach((c, i) => {
+    if (cells[i]) cells[i].textContent = t === null ? "–" : scFmt(scAt(c, t), c.unit);
+  });
+}
+
+const scFmt = (v, u) => (Number.isFinite(v) ? `${nice(v)} ${u}`.trim() : "–");
+
+// readout table (also the chart's legend): Show | Y axis | Channel | Signal | Value | A | B | B − A | Min | Max | Mean;
+// statistics between the cursors, or over the whole recording
+function scTable() {
+  const read = $("scope-readout");
+  const rec = SCO.rec;
+  if (!read || !rec || !rec.channels.length) return;
   const { A, B } = SCO.cur;
   const both = A !== null && B !== null;
+  const from = rec.t_from_ms, to = rec.t_to_ms;
   const [ta, tb] = both ? [Math.min(A, B), Math.max(A, B)] : [from, to];
   const t = el("table", "de-conn scope-table");
   t.id = "sc-table";
   const th = el("tr");
-  for (const h of ["Channel", "Signal", "Value", "A", "B", "B − A", "Min", "Max", "Mean"]) th.appendChild(el("th", "", h));
+  for (const [h, hint] of [["Show", "Show or hide the channel in the chart"], ["Y axis", "The y axis shows this channel's scale"], ["Channel", ""],
+    ["Signal", ""], ["Value", "Under the mouse pointer"], ["A", "At cursor A"], ["B", "At cursor B"], ["B − A", ""],
+    ["Min", ""], ["Max", ""], ["Mean", ""]]) {
+    const c = el("th", "", h);
+    if (hint) c.title = hint;
+    th.appendChild(c);
+  }
   const thead = el("thead");
   thead.appendChild(th);
   const tbody = el("tbody");
-  const fmt = (v, u) => (Number.isFinite(v) ? `${nice(v)} ${u}`.trim() : "–");
-  const cells = rec.channels.map((c, li) => {
-    const inWin = c.values.filter((v, i) => { const tt = c.t0_ms + (i * c.dt_us) / 1000; return Number.isFinite(v) && tt >= ta - 1e-9 && tt <= tb + 1e-9; });
+  SCO.cells = rec.channels.map((c, i) => {
+    const inWin = c.values.filter((v, k) => { const tt = c.t0_ms + (k * c.dt_us) / 1000; return Number.isFinite(v) && tt >= ta - 1e-9 && tt <= tb + 1e-9; });
     const va = A === null ? NaN : scAt(c, A), vb = B === null ? NaN : scAt(c, B);
+    const [lo, hi] = scMinMax(inWin);
     const r = el("tr");
+    r.dataset.i = i;
+    const show = el("input");
+    show.type = "checkbox";
+    show.className = "sc-show";
+    show.checked = !SCO.view.hide.has(i);
+    show.title = "Show this channel in the chart";
+    show.setAttribute("aria-label", "Show " + c.name);
+    show.onchange = () => {
+      if (show.checked) SCO.view.hide.delete(i); else SCO.view.hide.add(i);
+      if (SCO.plot) SCO.plot.setSeries(i + 1, { show: show.checked });
+    };
+    const yax = el("input");
+    yax.type = "radio";
+    yax.name = "sc-yaxis";
+    yax.className = "sc-yaxis";
+    yax.checked = SCO.view.yaxis === i;
+    yax.title = "Show this channel's scale on the y axis";
+    yax.setAttribute("aria-label", "Y axis: " + c.name);
+    yax.onchange = () => { SCO.view.yaxis = i; scDraw(); };
+    const tdShow = el("td");
+    tdShow.appendChild(show);
+    const tdY = el("td");
+    tdY.appendChild(yax);
     const key = el("td", "");
-    key.append(el("span", `scope-sw ch${((c.channel || li + 1) - 1) % 4 + 1}`), ` ${c.axis ? c.axis + " · " : ""}${c.channel}`);
-    const vc = el("td", "mono", "–");
+    const sw = el("span", "scope-sw");
+    const col = scColor(i);
+    sw.style.background = i >= SC_COLORS ? `repeating-linear-gradient(90deg, ${col} 0 4px, transparent 4px 6px)` : col;
+    key.append(sw, ` ${c.axis ? c.axis + " · " : ""}${c.channel}`);
+    const vc = el("td", "mono", SCO.cur.hover === null || SCO.cur.hover === undefined ? "–" : scFmt(scAt(c, SCO.cur.hover), c.unit));
     const mean = inWin.length ? inWin.reduce((x, y) => x + y, 0) / inWin.length : NaN;
-    r.append(key, el("td", "", `${c.name} (${c.signal})`), vc, el("td", "mono", fmt(va, c.unit)), el("td", "mono", fmt(vb, c.unit)),
-      el("td", "mono", fmt(vb - va, c.unit)),
-      el("td", "mono", inWin.length ? fmt(Math.min(...inWin), c.unit) : "–"), el("td", "mono", inWin.length ? fmt(Math.max(...inWin), c.unit) : "–"),
-      el("td", "mono", fmt(mean, c.unit)));
+    r.append(tdShow, tdY, key, el("td", "", `${c.name} (${c.signal})`), vc, el("td", "mono", scFmt(va, c.unit)), el("td", "mono", scFmt(vb, c.unit)),
+      el("td", "mono", scFmt(vb - va, c.unit)), el("td", "mono", inWin.length ? scFmt(lo, c.unit) : "–"),
+      el("td", "mono", inWin.length ? scFmt(hi, c.unit) : "–"), el("td", "mono", scFmt(mean, c.unit)));
     tbody.appendChild(r);
     return vc;
   });
@@ -586,45 +793,9 @@ function scDraw() {
     (both ? `, Δt ${nice(dt)} ms${dt > 0 ? ` (1/Δt ${nice(1000 / dt)} Hz)` : ""}; min/max/mean between A and B` : "; min/max/mean over the whole recording");
   const cap = el("caption", "", "");
   cap.id = "sc-caption";
-  const head = `${nice(to - from)} ms shown, time 0 = trigger of the lead (${rec.lead || (rec.axes[0] || {}).label || ""}). `;
+  const head = `${nice(to - from)} ms recorded, time 0 = trigger of the lead (${rec.lead || (rec.axes[0] || {}).label || ""}). `;
   const offs = (rec.axes || []).slice(1).filter((a) => a.offset_ms !== undefined).map((a) => `${a.label} +${nice(a.offset_ms)} ms${a.time_from === "app" ? " (no drive time stamp)" : ""}`);
   cap.textContent = head + curText + (offs.length ? ". Triggered after the lead: " + offs.join(", ") : "") + (rec.warning ? ". " + rec.warning : "");
   t.append(cap, thead, tbody);
-  read.appendChild(t);
-
-  const show = (tt) => {
-    lanes.forEach(({ c, yOf, cross, dot }, k) => {
-      const v = scAt(c, tt);
-      const x = xOf(tt);
-      cross.setAttribute("x1", x);
-      cross.setAttribute("x2", x);
-      cross.setAttribute("visibility", "visible");
-      if (Number.isFinite(v)) {
-        dot.setAttribute("cx", x);
-        dot.setAttribute("cy", yOf(v));
-        dot.setAttribute("visibility", "visible");
-      } else dot.setAttribute("visibility", "hidden");
-      cells[k].textContent = fmt(v, c.unit);
-    });
-  };
-  const tAt = (ev) => {
-    const r = box.getBoundingClientRect();
-    const x = ev.clientX - r.left;
-    return x < PAD.l || x > W - PAD.r ? null : tOf(x);
-  };
-  box.onmousemove = (ev) => { const tt = tAt(ev); if (tt !== null) { SCO.cur.hover = tt; show(tt); } };
-  box.onmouseleave = () => lanes.forEach(({ cross, dot }) => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); });
-  box.onclick = (ev) => {
-    const tt = tAt(ev);
-    if (tt === null) return;
-    SCO.cur[SCO.cur.place] = tt;
-    if (SCO.cur.place === "A") {                    // next click places B
-      SCO.cur.place = "B";
-      const b = document.querySelector('#sc-place input[value="B"]');
-      if (b) b.checked = true;
-    }
-    scDraw();
-    show(tt);
-  };
-  box.title = "Move over the chart to read values; a click places the chosen cursor";
+  read.replaceChildren(t);
 }

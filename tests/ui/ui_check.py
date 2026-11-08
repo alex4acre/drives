@@ -388,21 +388,49 @@ try:
     layout(b, "oscilloscope")
     b.click("#sc-start")
     b.check(b.until("$('sc-state').textContent === 'Done'", 20), "recording done")
-    b.check(b.until("document.querySelectorAll('#scope-chart svg.scope-lane').length === 3", 10), "3 lanes from 2 axes")
+    b.check(b.until("document.querySelectorAll('#scope-chart .uplot').length === 1 && document.querySelectorAll('#sc-table tbody tr').length === 3", 10),
+            "one chart, 3 channels from 2 axes")
     b.check(b.js("return $('sc-caption').textContent.includes('Triggered after the lead')"), "offset of the second axis shown")
-    b.check(b.js("return [...document.querySelectorAll('#scope-chart .scope-title')].map(t => t.textContent).join('|').includes('XCS2')"),
-            "lanes name their axis")
+    b.check(b.js("return [...document.querySelectorAll('#sc-table tbody tr')].map(r => r.cells[2].textContent).join('|').includes('XCS2')"),
+            "channels name their axis")
+    OVER = "const o = $('scope-chart').querySelector('.u-over'); const r = o.getBoundingClientRect();"
+    def ev(kind, fx, fy=0.5, extra=""):
+        return (f"o.dispatchEvent(new {'WheelEvent' if kind == 'wheel' else 'MouseEvent'}('{kind}', "
+                f"{{clientX: r.left + r.width * {fx}, clientY: r.top + r.height * {fy}, bubbles: true, cancelable: true, button: 0{extra}}}));")
     def click_chart(f):
-        b.js("const c = $('scope-chart'); const r = c.getBoundingClientRect(); const o = {clientX: r.left + 72 + (r.width - 88) * %s, clientY: r.top + 40, bubbles: true};"
-             " c.dispatchEvent(new MouseEvent('mousemove', o)); c.dispatchEvent(new MouseEvent('click', o))" % f)
+        b.js(OVER + ev("mousemove", f) + ev("mousedown", f) + ev("mouseup", f).replace("o.dispatch", "document.dispatch") + ev("click", f))
     click_chart(0.3)
+    b.check(b.until("[...document.querySelectorAll('#sc-table tbody tr')].every(r => r.cells[4].textContent !== '–')"), "values under the pointer")
     click_chart(0.7)
     b.check(b.until("$('sc-caption').textContent.includes('Δt') && $('sc-caption').textContent.includes('between A and B')"), "cursors A and B with Δt")
-    b.check(b.js("return [...document.querySelectorAll('#sc-table tbody tr')].every(r => r.cells[3].textContent !== '–' && r.cells[4].textContent !== '–' && r.cells[8].textContent !== '–')"),
+    b.check(b.js("return [...document.querySelectorAll('#sc-table tbody tr')].every(r => r.cells[5].textContent !== '–' && r.cells[6].textContent !== '–' && r.cells[10].textContent !== '–')"),
             "values at A and B, mean between them")
-    b.check(b.js("return document.querySelectorAll('#scope-chart line.sc-cur').length === 6"), "cursor lines in every lane")
-    b.check(b.js("return getComputedStyle(document.querySelector('#scope-chart polyline')).strokeLinejoin === 'miter'"
-                 " && !document.querySelector('#scope-chart circle.scope-pt')"), "straight segments, no dots at 1000 values")
+    SPAN = "(+$('scope-chart').dataset.to - +$('scope-chart').dataset.from)"
+    full = b.js(f"return {SPAN}")
+    b.js(OVER + ev("wheel", 0.5, 0.5, ", deltaY: -100"))
+    b.check(b.until(f"{SPAN} < {full} * 0.85"), "mouse wheel zooms the time")
+    b.js(OVER + "o.dispatchEvent(new MouseEvent('dblclick', {clientX: r.left + 10, clientY: r.top + 10, bubbles: true}))")
+    b.check(b.until(f"Math.abs({SPAN} - {full}) < 1e-6"), "double-click shows everything")
+    # a box drawn with the real mouse (WebDriver actions: uPlot ignores made-up drag events)
+    b.js("$('scope-chart').scrollIntoView()")
+    x0, y0, w, h = b.js("const r = $('scope-chart').querySelector('.u-over').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]")
+    def pt(fx, fy):
+        return {"type": "pointerMove", "duration": 50, "origin": "viewport", "x": int(x0 + w * fx), "y": int(y0 + h * fy)}
+    b.call("POST", b.session + "/actions", {"actions": [{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"},
+           "actions": [pt(.2, .2), {"type": "pointerDown", "button": 0}, pt(.3, .4), pt(.4, .6), {"type": "pointerUp", "button": 0}]}]})
+    b.call("DELETE", b.session + "/actions")
+    b.check(b.until(f"{SPAN} < {full} * 0.3"), "a dragged box zooms in")
+    b.check(b.js("return $('sc-caption').textContent.includes('between A and B')"), "a box zoom places no cursor")
+    b.click("#sc-reset")
+    b.check(b.until(f"Math.abs({SPAN} - {full}) < 1e-6"), "Show all")
+    b.js("window._px = document.querySelector('#scope-chart canvas').toDataURL()")
+    b.js("document.querySelector('#sc-table .sc-show').click()")
+    b.check(b.until("document.querySelector('#scope-chart canvas').toDataURL() !== window._px"), "a channel turned off")
+    b.js("document.querySelector('#sc-table .sc-show').click()")
+    y0 = b.js("return $('scope-chart').dataset.yaxis")
+    b.js("document.querySelectorAll('#sc-table .sc-yaxis')[2].click()")
+    b.check(b.until(f"$('scope-chart').dataset.yaxis !== {y0!r} && document.querySelectorAll('#sc-table .sc-yaxis')[2].checked"),
+            "y axis shows the chosen channel's scale")
     b.set_value("#scope-rec-name", "ui-run")
     b.click("#scope-save")
     b.check(b.until("$('scope-recs').options.length === 1"), "recording saved and listed")
@@ -419,10 +447,10 @@ try:
     b.check(b.js("return document.querySelector('#sc-axes select').disabled"), "setup locked while recording")
     b.click("#sc-trigger")
     b.check(b.until("$('sc-state').textContent === 'Done'", 20), "manual trigger: done")
-    b.check(b.until("document.querySelectorAll('#scope-chart circle.scope-pt').length > 0"), "few values: a dot on every value")
+    b.check(b.until("document.querySelectorAll('#sc-table tbody tr').length === 3"), "few values recorded")
     b.shot("6h-scope-points")
     b.js("$('scope-open').click()")
-    b.check(b.until("$('sc-caption').textContent.includes('Triggered after the lead') && document.querySelectorAll('#scope-chart svg.scope-lane').length === 3"),
+    b.check(b.until("$('sc-caption').textContent.includes('Triggered after the lead') && document.querySelectorAll('#sc-table tbody tr').length === 3"),
             "saved recording opens")
     b.js(f"{axis(XCS)}.click()")
     b.check(b.until("$('st-om').classList.contains('on') && $('st-state').textContent === 'AF'"), "back on the XCS axis (AF, OM)")

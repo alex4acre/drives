@@ -301,30 +301,15 @@ legend .de-tag { margin-left: 8px; }
 table.de-conn tbody tr[onclick], #bk-files tbody tr { cursor: pointer; }
 #bk-files tbody tr:hover td { background: var(--hover); }
 
-/* oscilloscope: categorical slots 1-4 of the dataviz reference palette (light surface) */
-:root { --ch1: #2a78d6; --ch2: #eb6834; --ch3: #1baf7a; --ch4: #eda100; }
-.scope-chart { width: 100%; overflow: hidden; cursor: crosshair; }
-.scope-chart svg { display: block; }
-.scope-lane { border-bottom: 1px solid var(--row); }
-.scope-grid { stroke: var(--row); stroke-width: 1; }
-.scope-trig { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
-.scope-tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.scope-title { fill: var(--text); font-size: 12px; font-weight: 500; }
-.scope-line { fill: none; stroke-width: 1.5; stroke-linejoin: miter; stroke-miterlimit: 2; }   /* straight segments, no rounding */
-.scope-pt { stroke: none; }
-.scope-pt.ch1 { fill: var(--ch1); } .scope-pt.ch2 { fill: var(--ch2); } .scope-pt.ch3 { fill: var(--ch3); } .scope-pt.ch4 { fill: var(--ch4); }
-.scope-cross { stroke: var(--text); stroke-width: 1; opacity: .5; }
-.scope-dot { stroke: var(--card); stroke-width: 2; }
-.ch1 { stroke: var(--ch1); } .ch2 { stroke: var(--ch2); } .ch3 { stroke: var(--ch3); } .ch4 { stroke: var(--ch4); }
-.scope-key.ch1, .scope-dot.ch1 { fill: var(--ch1); } .scope-key.ch2, .scope-dot.ch2 { fill: var(--ch2); }
-.scope-key.ch3, .scope-dot.ch3 { fill: var(--ch3); } .scope-key.ch4, .scope-dot.ch4 { fill: var(--ch4); }
-.scope-key { stroke: none; }
+/* oscilloscope (uPlot): categorical slots 1-8 of the dataviz reference palette (light surface); channels 9+ dashed */
+:root { --ch1: #2a78d6; --ch2: #eb6834; --ch3: #1baf7a; --ch4: #eda100; --ch5: #e87ba4; --ch6: #008300; --ch7: #6250d6; --ch8: #e34948; }
+.scope-chart { width: 100%; overflow: hidden; }
+.scope-chart .u-over { cursor: crosshair; }
+.scope-chart .u-select { background: rgba(42, 120, 214, 0.12); outline: 1px dashed var(--muted); }
+.sc-hint { font-size: 12px; margin-left: auto; }
+.sc-ylabel { font-size: 12px; color: var(--text); padding: 2px 0 4px; }
 .scope-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; }
-.scope-sw.ch1 { background: var(--ch1); } .scope-sw.ch2 { background: var(--ch2); }
-.scope-sw.ch3 { background: var(--ch3); } .scope-sw.ch4 { background: var(--ch4); }
 .scope-table { margin-top: 8px; }
-.sc-cur { stroke: var(--text); stroke-width: 1; stroke-dasharray: 2 2; }
-.sc-curlab { fill: var(--text); font-size: 11px; font-weight: 600; }
 .sc-axtable td, .sc-axtable th { padding: 3px 6px; text-align: left; }
 .sc-axtable .de-select { min-width: 9em; }
 .sc-axline { line-height: 22px; padding-left: 6px; }
