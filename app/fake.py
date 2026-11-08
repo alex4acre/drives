@@ -590,7 +590,8 @@ class FakeBus(fakebus.FakeBus):
             value = value[0]
             attr = d.decode_attribute(p["attribute"])
             if attr["readonly"] or (attr["ro_om"] and ax.mode == "OM") or (attr["ro_pm"] and ax.mode != "OM"):
-                raise BusError(f"write {address}: DL_FAILED (write-protected in {ax.mode})", "DL_FAILED")
+                code = "0x90037004" if attr["readonly"] else "0x90037005"        # as DRIVE Connect answers (XCS2)
+                raise BusError(f"write {address}: Data Layer result {code} (not known to the Python library)", "DL_RESULT_" + code)
             if attr["command"]:
                 if d.parse_int(value) is None:
                     raise BusError(f"write {address}: DL_INVALID_VALUE", "DL_INVALID_VALUE")

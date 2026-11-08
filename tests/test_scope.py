@@ -43,6 +43,11 @@ class ParseTest(unittest.TestCase):
         ok = {"axes": [dict(XCS, signals=["S-0-0040"])], "trigger": {"signal": "S-0-0040", "level": "0", "edge": 1}}
         cfg = scope.validate(ok)
         self.assertEqual(cfg["axes"][0]["signals"], ["S-0-0040", "S-0-0000", "S-0-0000", "S-0-0000"])
+        # structured IDNs stay whole (as P-0-0149 lists them on the XCS2), plain ones lose ".0.0"
+        cfg = scope.validate(dict(ok, axes=[dict(XCS, signals=["S-0-1702.0.17", "S-0-1707.0.1", "S-0-0084.0.0"])],
+                                  trigger={"signal": "S-0-1702.0.17", "level": "0"}))
+        self.assertEqual(cfg["axes"][0]["signals"][:3], ["S-0-1702.0.17", "S-0-1707.0.1", "S-0-0084"])
+        self.assertEqual(cfg["trigger"]["signal"], "S-0-1702.0.17")
         self.assertEqual((cfg["values"], cfg["after"]), (1000, 500))
         for bad in ({}, {"axes": []}, dict(ok, axes=[dict(XCS, signals=[])]),
                     dict(ok, axes=[dict(XCS, signals=["S-0-0040"])] * 2),

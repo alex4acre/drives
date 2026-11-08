@@ -267,8 +267,16 @@ function gb(title, ...children) {
 }
 
 // a row with a label and any control (radios, check box, select, output) across the value and unit columns
+// right-click on a row: "Add to watchlist / oscilloscope" for the IDNs it shows (app.js reads data-idn, space-separated)
+function deTag(node, idns) {
+  const list = [...new Set((Array.isArray(idns) ? idns : [idns]).filter((x) => typeof x === "string" && /^[SP]-\d-\d{4}/.test(x)).map(full))];
+  if (list.length) node.dataset.idn = list.join(" ");
+  return node;
+}
+
 function tRow(label, control, hint) {
   const tr = el("tr");
+  if (control && control.dataset && control.dataset.idn) tr.dataset.idn = control.dataset.idn;
   const th = el("th", "", label);
   th.scope = "row";
   const td = el("td");
@@ -284,7 +292,7 @@ let radioSeq = 0;
 // radio buttons for the bits in mask of one or several parameters; "not uniform" when they differ
 function deRadios({ idns, mask, options, notUniform, when, hint }) {
   deUse(idns);
-  const box = el("div", "de-radios");
+  const box = deTag(el("div", "de-radios"), idns);
   const name = "r" + (radioSeq += 1);
   const inputs = options.map((o) => {
     const lab = el("label", "de-radio");
@@ -327,7 +335,7 @@ function deRadios({ idns, mask, options, notUniform, when, hint }) {
 
 function deCheck({ idns, bit, label, hint, when }) {
   deUse(idns);
-  const lab = el("label", "de-radio");
+  const lab = deTag(el("label", "de-radio"), idns);
   const inp = el("input");
   inp.type = "checkbox";
   inp.onchange = () => deWriteBits(idns, bit, inp.checked ? bit : 0);
@@ -441,7 +449,7 @@ function deSelect({ idns, mask, options, label, hint }) {
     sel.title = deLockTitle(idns) || hint || `Sets ${idns.join(", ")}`;
   } });
   // value column only (same width as an input box); unit column empty
-  const tr = el("tr");
+  const tr = deTag(el("tr"), idns);
   const th = el("th", "", label || "Unit");
   th.scope = "row";
   const td = el("td", "de-v");
@@ -454,7 +462,7 @@ function deSelect({ idns, mask, options, label, hint }) {
 // a computed or decoded read-only value: fn() gives the text (or [text, cls]); idns are what it is made from
 function deOut({ label, idns = [], fn, hint, live, unit }) {
   deUse(idns, live);
-  const tr = el("tr");
+  const tr = deTag(el("tr"), idns);
   const th = el("th", "", label);
   th.scope = "row";
   const td = el("td", "de-v");
@@ -483,7 +491,7 @@ const LAMP_TEXT = { on: "on", bad: "on (fault)", warn: "on (warning)", off: "off
 
 function deStatus({ idn, bit, label, on, off, alarm, warn, hint, live = true }) {
   deUse(idn, live);
-  const tr = el("tr", "de-st");
+  const tr = deTag(el("tr", "de-st"), idn);
   const th = el("th", "", label);
   th.scope = "row";
   const td = el("td");
@@ -516,7 +524,7 @@ function deMeter({ idn, label, max = 100, low, high, live = true, hint, abs }) {
   const num = (x) => (typeof x === "string" ? parseFloat((DE.vals[full(x)] || {}).value) : x);
   deUse([idn, ...[max, low, high].filter((x) => typeof x === "string")], false);
   deUse(idn, live);
-  const tr = el("tr");
+  const tr = deTag(el("tr"), [idn, max, low, high]);
   const th = el("th", "", label);
   th.scope = "row";
   const td = el("td", "de-v");
@@ -556,7 +564,7 @@ function deMeter({ idn, label, max = 100, low, high, live = true, hint, abs }) {
 // list keeps the same row height and columns as the rest of the table
 function deIdnList({ idn, label, hint }) {
   deUse(idn);
-  const tr = el("tr");
+  const tr = deTag(el("tr"), idn);
   const th = el("th", "de-sub", label);
   th.colSpan = 3;
   th.scope = "rowgroup";

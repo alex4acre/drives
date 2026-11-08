@@ -258,7 +258,11 @@ class Core:
             raise ValueError("the value must be text or a number")
         text = value if isinstance(value, str) else (str(int(value)) if isinstance(value, bool) else str(value))
         with self.bus.session(token):
-            self.bus.write(self.param_path(drive, sub, idn) + "/data", [text])     # DRIVE Connect: array of string
+            try:
+                self.bus.write(self.param_path(drive, sub, idn) + "/data", [text])     # DRIVE Connect: array of string
+            except BusError as e:
+                known = self.axis(drive, sub).params.get(idn) or {}
+                raise BusError(d.drive_error(str(e), known.get("attribute")), e.code) from None
             return self._read_one(self.bus, drive, sub, idn)
 
     # --- status --------------------------------------------------------------------------------------------

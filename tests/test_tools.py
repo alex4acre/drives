@@ -8,7 +8,10 @@ import tempfile
 import time
 import unittest
 
+from app import drive as d
+
 from app import parfile
+from app.framework.bus import BusError
 from app.core import Core
 from app.fake import FakeBus
 
@@ -235,6 +238,15 @@ class MotorDetectionTest(unittest.TestCase):
         self.assertEqual(r["result"], "done")
         with self.assertRaises(ValueError):
             self.core.scan_encoder("", *XCS)                              # AF
+
+    def test_drive_errors_in_words(self):
+        self.rd(XCS, "P-0-0077")                                         # attribute known: CM/PM only
+        with self.assertRaises(BusError) as cm:
+            self.core.write_param("", *XCS, "P-0-0077", "2")              # XCS is in OM
+        self.assertIn("write-protected in the drive's current mode: writable in CM or PM only", str(cm.exception))
+        self.assertIn("0x90037005", str(cm.exception))
+        self.assertIn("doesn't accept this value", d.drive_error("write x: Data Layer result 0x90037008 (...)"))
+        self.assertEqual(d.drive_error("DL_INVALID_ADDRESS"), "DL_INVALID_ADDRESS")
 
     def test_reread_refused_while_enabled(self):
         with self.assertRaises(ValueError):

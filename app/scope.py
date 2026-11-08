@@ -81,6 +81,13 @@ def _num(value, what, lo, hi):
     return int(value)
 
 
+def short_idn(text) -> str:
+    """S-0-0040 for S-0-0040.0.0, but S-0-1702.0.17 stays whole (0.6.7 cut 4 characters off every name and sent the
+    drive "S-0-1702.", which it refused with 0x90037008, invalid data)."""
+    idn = d.normalize_idn(text)
+    return idn[:-4] if idn.endswith(".0.0") else idn
+
+
 def validate(cfg) -> dict:
     """The request of POST /scope, checked:
         {"axes": [{"drive", "sub", "label"?, "signals": [IDN or "", up to 4]}, ...]   first axis = lead
@@ -102,7 +109,7 @@ def validate(cfg) -> dict:
         sigs = a.get("signals") or []
         if not isinstance(sigs, list) or len(sigs) > 4:
             raise ValueError("at most 4 signals per axis (the drive has 4 channels)")
-        sigs = [d.normalize_idn(s)[:-4] if s and s != OFF else OFF for s in sigs] + [OFF] * (4 - len(sigs))
+        sigs = [short_idn(s) if s and s != OFF else OFF for s in sigs] + [OFF] * (4 - len(sigs))
         out.append({"drive": k[0], "sub": k[1], "label": str(a.get("label") or f"{k[0]}/{k[1]}")[:80], "signals": sigs})
     if all(s == OFF for a in out for s in a["signals"]):
         raise ValueError("choose at least one signal")
@@ -113,7 +120,7 @@ def validate(cfg) -> dict:
     if sig != "manual":
         if not sig or sig == OFF:
             raise ValueError('"trigger.signal": a signal of the lead axis, or "manual"')
-        sig = d.normalize_idn(sig)[:-4]
+        sig = short_idn(sig)
     edge = _num(trig.get("edge", 1), "trigger.edge", 1, 7)
     level = str(trig.get("level", "0")).strip() or "0"
     if not re.match(r"^-?\d+(\.\d+)?$", level):
@@ -154,7 +161,7 @@ class ScopeJob:
         try:
             bus.write(self._path(a, idn) + "/data", [str(text)])
         except BusError as e:
-            raise RuntimeError(f"{a['label']}: {idn[:-4] if idn.endswith('.0.0') else idn} = {text} not written: {e}") from None
+            raise RuntimeError(f"{a['label']}: {idn[:-4] if idn.endswith('.0.0') else idn} = {text} not written: {d.drive_error(str(e))}") from None
 
     def _read(self, bus, a, idn):
         raw = bus.read(self._path(a, idn))

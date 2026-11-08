@@ -57,7 +57,7 @@ const cv = (o) => deChanged(deValue(o), [o.idn]);
 
 // a button that runs a drive command (Cxxxx); confirmText asks first
 function deCommand(idn, text, hint, confirmText) {
-  const b = el("button", "btn", text);
+  const b = deTag(el("button", "btn", text), idn);
   b.title = hint;
   b.onclick = async () => {
     if (confirmText && !window.confirm(confirmText)) return;

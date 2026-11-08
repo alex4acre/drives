@@ -207,3 +207,30 @@ def catalog() -> dict:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "params.json"), encoding="utf-8") as f:
             _catalog = json.load(f)
     return _catalog
+
+
+# DRIVE Connect passes the drive's Sercos "operation data" error codes on as Data Layer results 0x9003_70xx
+# (measured on the XCS2, 2026-11-08: S-0-0109 written in OM -> 0x90037005, P-0-0023 = "S-0-1702." -> 0x90037008)
+SERCOS_ERRORS = {
+    0x7002: "the value is too short",
+    0x7003: "the value is too long",
+    0x7004: "the value can't be changed",
+    0x7005: "write-protected in the drive's current mode",
+    0x7006: "the value is below the minimum",
+    0x7007: "the value is above the maximum",
+    0x7008: "the drive doesn't accept this value (invalid data)",
+}
+
+
+def drive_error(text: str, attribute=None) -> str:
+    """The error text with the drive's reason in words; for "write-protected" also the modes the parameter can be
+    written in (from its decoded attribute). Other texts come back unchanged."""
+    m = re.search(r"0x9003(70[0-9A-Fa-f]{2})", text or "")
+    msg = SERCOS_ERRORS.get(int(m.group(1), 16)) if m else None
+    if not msg:
+        return text
+    if int(m.group(1), 16) == 0x7005 and isinstance(attribute, dict):
+        modes = [x for x, ro in (("CM", False), ("PM", attribute.get("ro_pm")), ("OM", attribute.get("ro_om"))) if not ro]
+        if modes and modes != ["CM", "PM", "OM"]:
+            msg += f": writable in {' or '.join(modes)} only, switch with the mode buttons"
+    return f"{msg} (drive error {m.group(0)})"

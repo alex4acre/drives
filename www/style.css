@@ -347,3 +347,4 @@ body.scope-window .layout { grid-template-columns: 1fr; }
 .watch-sub { display: block; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
 .watch-val .de-box, .watch-val .de-out { width: 100%; min-width: 0; box-sizing: border-box; }
 .watch-unit { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.ctx-sep { height: 1px; background: var(--line); margin: 4px 0; }

@@ -670,42 +670,50 @@ document.addEventListener("contextmenu", (ev) => {
   if (SCOPE_WINDOW || !row || !S.sel || ev.target.closest("input, textarea")) return;
   ev.preventDefault();
   const { drive, sub } = S.sel;
-  const idn = row.dataset.idn.replace(/\.0\.0$/, "");
+  // a row can show several parameters (a computed value, a status word read from two IDNs): one pair each, up to 4
+  const idns = [...new Set(row.dataset.idn.split(/\s+/).filter(Boolean).map((x) => x.replace(/\.0\.0$/, "")))].slice(0, 4);
   const menu = el("div", "ctx-menu");
   menu.id = "ctx-menu";
   menu.setAttribute("role", "menu");
-  const add = el("button", "ctx-item", `Add ${idn} to the oscilloscope`);
-  add.id = "ctx-scope-add";
-  add.setAttribute("role", "menuitem");
-  add.disabled = true;
-  add.title = "Checking the drive's oscilloscope signal list (P-0-0149) …";
-  const watch = el("button", "ctx-item", `Add ${idn} to the watchlist`);
-  watch.id = "ctx-watch-add";
-  watch.setAttribute("role", "menuitem");
-  watch.title = "Show this parameter with its live value in the watchlist panel on the right";
-  watch.onclick = () => { closeCtxMenu(); watchAdd(drive, sub, idn); };
+  const a = scAllAxes().find((x) => scKey(x) === key(drive, sub));
+  idns.forEach((idn, n) => {
+    if (n) menu.appendChild(el("div", "ctx-sep"));
+    const watch = el("button", "ctx-item ctx-watch", `Add ${idn} to the watchlist`);
+    if (!n) watch.id = "ctx-watch-add";
+    watch.dataset.idn = idn;
+    watch.setAttribute("role", "menuitem");
+    watch.title = "Show this parameter with its live value in the watchlist panel on the right";
+    watch.onclick = () => { closeCtxMenu(); watchAdd(drive, sub, idn); };
+    const add = el("button", "ctx-item ctx-scope", `Add ${idn} to the oscilloscope`);
+    if (!n) add.id = "ctx-scope-add";
+    add.dataset.idn = idn;
+    add.setAttribute("role", "menuitem");
+    add.disabled = true;
+    add.title = "Checking the drive's oscilloscope signal list (P-0-0149) …";
+    add.onclick = async () => {
+      closeCtxMenu();
+      try { banner(await scAddFromDrive(drive, sub, idn), true); } catch (e) { banner("Not added to the oscilloscope: " + e.message); }
+    };
+    scSignals(a).then((list) => {
+      if (list.includes(idn)) {
+        add.disabled = false;
+        add.title = "Writes the signal into the first free channel of this axis's oscilloscope (P-0-0023/0024/0147/0148)";
+      } else {
+        add.textContent = `${idn} can't be recorded`;
+        add.title = "The drive's oscilloscope only records the signals of its list P-0-0149";
+      }
+    }).catch((e) => { add.title = e.message; });
+    menu.append(watch, add);
+  });
   const open = el("button", "ctx-item", "Open the oscilloscope window");
   open.setAttribute("role", "menuitem");
+  open.title = "The oscilloscope in its own window";
   open.onclick = () => { closeCtxMenu(); openScopeWindow(); };
-  menu.append(watch, add, open);
+  menu.append(el("div", "ctx-sep"), open);
   document.body.appendChild(menu);
   const r = menu.getBoundingClientRect();
   menu.style.left = Math.min(ev.clientX, innerWidth - r.width - 8) + "px";
   menu.style.top = Math.min(ev.clientY, innerHeight - r.height - 8) + "px";
-  const a = scAllAxes().find((x) => scKey(x) === key(drive, sub));
-  scSignals(a).then((list) => {
-    if (list.includes(idn)) {
-      add.disabled = false;
-      add.title = "Writes the signal into the first free channel of this axis's oscilloscope (P-0-0023/0024/0147/0148)";
-    } else {
-      add.textContent = `${idn} can't be recorded`;
-      add.title = "The drive's oscilloscope only records the signals of its list P-0-0149";
-    }
-  }).catch((e) => { add.title = e.message; });
-  add.onclick = async () => {
-    closeCtxMenu();
-    try { banner(await scAddFromDrive(drive, sub, idn), true); } catch (e) { banner("Not added to the oscilloscope: " + e.message); }
-  };
 });
 document.addEventListener("click", (ev) => { if (!ev.target.closest || !ev.target.closest("#ctx-menu")) closeCtxMenu(); });
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeCtxMenu(); });

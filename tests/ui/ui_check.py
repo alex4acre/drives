@@ -372,6 +372,33 @@ try:
     b.check(b.until("$('banner').textContent.startsWith('Loading ui-backup.par into set 0: done')", 15), "file loaded into the drive")
     b.shot("6c-backup")
 
+    # right-click works on every page control: lamps, meters, radios, selects, values made from several parameters
+    def ctx_on(sel_js, what, more=""):
+        b.until("document.querySelector('#page-body fieldset.gb')", 10)
+        b.js("document.querySelectorAll('#page-body fieldset.folded .gb-fold').forEach(f => f.click())")   # boxes open
+        found = b.until(sel_js, 10)
+        b.check(found, f"{what}: found on the page")
+        if not found:
+            print("     page:", b.js("return [$('page-title').textContent, document.querySelectorAll('#page-body fieldset.gb').length, document.querySelectorAll('#page-body fieldset.folded').length, document.querySelectorAll('#page-body tr.de-st').length, document.querySelectorAll('#page-body meter').length, $('page-view').hidden]"))
+            return
+        b.js(f"{sel_js}.scrollIntoView({{block: 'center'}})")
+        time.sleep(0.3)                                                 # a scroll closes the menu: scroll first
+        b.js(f"const e = {sel_js}; const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('contextmenu', {{clientX: r.left + 5, clientY: r.top + 5, bubbles: true, cancelable: true}}))")
+        b.check(b.until("$('ctx-watch-add') && $('ctx-watch-add').textContent.startsWith('Add ')" + more), f"right-click menu on {what}")
+        b.js("document.body.click()")
+    tool("overview")
+    b.until("$('page-title').textContent.startsWith('Overview')", 10)
+    ctx_on("document.querySelector('#page-body tr.de-st th')", "a status lamp")
+    tool("power supply")
+    b.until("$('page-title').textContent.startsWith('Power supply')", 10)
+    ctx_on("document.querySelector('#page-body meter')?.closest('tr')", "a meter")
+    tool("scaling")
+    b.until("$('page-title').textContent.startsWith('Axis mechanics')", 10)
+    ctx_on("document.querySelector('#page-body .de-radios label')", "a radio row")
+    ctx_on("document.querySelector('#page-body select')", "a select")
+    ctx_on("document.querySelector('#page-body tr[data-idn*=\" \"] th')", "a value made from several parameters",
+           " && document.querySelectorAll('#ctx-menu .ctx-watch').length >= 2")
+
     # oscilloscope: its own window, several axes on one time axis (app/scope.py, www/scope.js); the drives hold the setup
     b.check(b.js("return !document.querySelector('.node[data-page=\"oscilloscope\"]')"), "no oscilloscope entry under the axes")
     b.js(f"{axis(XMD1)}.click()")
