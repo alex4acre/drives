@@ -23,6 +23,9 @@ static files and the active configuration's load/save hooks: app/framework/web.p
   GET  /axes/<drive>/<sub>/parjob                 state of the last backup / load of the axis
   GET  /recordings, POST /recordings              saved oscilloscope recordings (app data)
   GET  /recordings/<name>
+  GET  /scope, POST /scope, DELETE /scope         multi-axis oscilloscope: state / start (app/scope.py validate) / stop
+  POST /scope/trigger                             "Trigger now" of a recording with the manual trigger
+  GET  /scope/recording                           the last finished recording (version 2, aligned on the lead's trigger)
 """
 
 import app
@@ -61,6 +64,11 @@ class RequestHandler(ApiHandler):
         ("GET", r"/recordings", "get_recordings"),
         ("POST", r"/recordings", "post_recording"),
         ("GET", r"/recordings/([^/]+)", "get_recording"),
+        ("GET", r"/scope", "get_scope"),
+        ("POST", r"/scope", "post_scope"),
+        ("DELETE", r"/scope", "delete_scope"),
+        ("POST", r"/scope/trigger", "post_scope_trigger"),
+        ("GET", r"/scope/recording", "get_scope_recording"),
     ]
 
     def get_state(self):
@@ -140,6 +148,26 @@ class RequestHandler(ApiHandler):
 
     def get_recording(self, name):
         self.send_json(200, core.recording(name))
+
+    def get_scope(self):
+        st = core.scope.status()
+        st.pop("recording", None)
+        self.send_json(200, st)
+
+    def post_scope(self):
+        self.send_json(202, core.scope.start(self.read_json()))
+
+    def delete_scope(self):
+        self.send_json(200, core.scope.stop())
+
+    def post_scope_trigger(self):
+        self.send_json(200, core.scope.trigger())
+
+    def get_scope_recording(self):
+        rec = core.scope.status().get("recording")
+        if rec is None:
+            raise ValueError("no recording yet")
+        self.send_json(200, rec)
 
     # --- active configuration --------------------------------------------------------------------
 

@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from app import drive as d
 from app import parfile
+from app.scope import ScopeJob
 from app.framework.appdata import JsonFile
 from app.framework.bus import BusError
 
@@ -112,6 +113,7 @@ class Core:
         self.par_dir = par_dir or os.path.join(os.path.dirname(data_dir), "DRIVEConnect")
         self.rec_dir = os.path.join(data_dir, "recordings")         # saved oscilloscope recordings
         self.index = os.path.join(data_dir, "parfiles.json")         # backup type and axis of the files made here
+        self.scope = ScopeJob(self)                                  # the multi-axis oscilloscope (app/scope.py)
 
     @property
     def config(self) -> dict:
@@ -125,6 +127,7 @@ class Core:
 
     def stop(self):
         self._stop.set()
+        self.scope.cancel.set()
         self.reads.stop()
         self.bg_reads.stop()
 

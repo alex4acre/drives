@@ -269,8 +269,9 @@ class FakeScopeTest(unittest.TestCase):
         bus.write(base + "P-0-0028.0.0/data", ["0b0000.0000.0000.0001"])
         wait(lambda: rd("P-0-0029.0.0").endswith("0001.1100"), 3)
         vals = rd("P-0-0021.0.0").split()
-        self.assertEqual((len(vals), rd("P-0-0150.0.0")), (100, "100"))
-        self.assertTrue(vals[0].startswith("0x"))
+        self.assertEqual(len(vals), int(rd("P-0-0150.0.0")))
+        self.assertLessEqual(len(vals), 100)
+        float(vals[0])                                                  # scaled text, as DRIVE Connect gives it
         self.assertEqual(rd("P-0-0022.0.0"), "")
         from app.framework.bus import BusError
         with self.assertRaises(BusError):

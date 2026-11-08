@@ -175,7 +175,7 @@ async function fillAxis(drv, ax, ul) {
     ["Drive control loops", "Velocity and position controller, feedforward, filters, following error", () => openDialog("loops")],
     ["Power supply", "Mains, DC bus, braking resistor, power and energy", () => openDialog("power")],
     ["Parameter backup", "Save the parameters to a file on the controller (all, backup, modified) or load a file", () => openDialog("backup")],
-    ["Oscilloscope", "Record up to 4 drive signals with a trigger and show them as a chart", () => openDialog("scope")],
+    ["Oscilloscope", "Opens the oscilloscope (several drives on one time axis) with this axis added", () => openDialog("scope")],
   ]) {
     const n = node(label, { depth: 2, leaf: true, title, onclick: (_, row) => { selectAxis(drv, ax, row.closest("li").parentElement.previousElementSibling, true); markSelected(row); open(); } });
     n.firstChild.dataset.page = label.toLowerCase();
@@ -259,6 +259,7 @@ function showPanel(id) {
 
 function markPage(name) {
   document.querySelectorAll(".tree .node.sel").forEach((n) => { if (!n.dataset.axis) n.classList.remove("sel"); });
+  $("scope-head").classList.remove("sel");
   if (name === "drives") {
     $("drives-head").classList.add("sel");
     return;
@@ -636,6 +637,7 @@ $("prev").onclick = () => { S.view.page -= 1; showView(S.view); };
 $("next").onclick = () => { S.view.page += 1; showView(S.view); };
 $("reload-drives").onclick = () => loadDrives();
 $("drives-head").onclick = () => openDrives();
+$("scope-head").onclick = () => openScopePage();
 $("drives-filter").oninput = () => renderDrives();
 
 // --- search -----------------------------------------------------------------------------------------

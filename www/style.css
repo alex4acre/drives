@@ -321,4 +321,12 @@ table.de-conn tbody tr[onclick], #bk-files tbody tr { cursor: pointer; }
 .scope-sw.ch1 { background: var(--ch1); } .scope-sw.ch2 { background: var(--ch2); }
 .scope-sw.ch3 { background: var(--ch3); } .scope-sw.ch4 { background: var(--ch4); }
 .scope-table { margin-top: 8px; }
+.sc-cur { stroke: var(--text); stroke-width: 1; stroke-dasharray: 2 2; }
+.sc-curlab { fill: var(--text); font-size: 11px; font-weight: 600; }
+.sc-axtable td, .sc-axtable th { padding: 3px 6px; text-align: left; }
+.sc-axtable .de-select { min-width: 9em; }
+.sc-axline { line-height: 22px; padding-left: 6px; }
+.sc-axline.bad { color: var(--err); }
+.sc-currow { margin-bottom: 6px; align-items: center; gap: 16px; }
+.tree-head .tree-title + .tree-title { margin-left: 10px; }
 .scope-table caption { text-align: left; color: var(--muted); padding: 4px 0; caption-side: top; }

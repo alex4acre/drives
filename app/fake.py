@@ -184,7 +184,7 @@ GUESSED = {
 SCOPE_SIGNAL_SEL = ("P-0-0023.0.0", "P-0-0024.0.0", "P-0-0147.0.0", "P-0-0148.0.0")
 SCOPE_DATA = ("P-0-0021.0.0", "P-0-0022.0.0", "P-0-0145.0.0", "P-0-0146.0.0")
 SCOPE_SIGNALS = ("S-0-0000", "S-0-0036", "S-0-0040", "S-0-0047", "S-0-0051", "S-0-0080", "S-0-0084", "S-0-0189",
-                 "S-0-0347", "P-0-0048", "P-0-0440")
+                 "S-0-0347", "P-0-0048", "P-0-0440", "P-0-0136")
 SCOPE_WAVES = {"S-0-0040": (2000.0, 0.5), "S-0-0036": (2000.0, 0.5), "S-0-0051": (100.0, 0.5), "S-0-0047": (100.0, 0.5),
                "S-0-0084": (25.0, 2.0), "S-0-0080": (25.0, 2.0), "S-0-0189": (3.0, 1.0), "S-0-0347": (1.5, 2.0)}
 
@@ -240,15 +240,19 @@ class FakeAxis:
         # the backup list holds every changed parameter, as on the XCS2 (X3 2026-11-08: 98 of 98 in S-0-0192)
         backup = sorted(set(sorted(self.params)[:120]) | {d.normalize_idn(i) for i in self.params["P-0-0013.0.0"]["data"].split()})
         self.set("S-0-0192.0.0", " ".join(i.replace(".0.0", "") for i in backup), 0x70560001)
-        # the drive oscilloscope: attributes and defaults as read on the X3 (2026-11-07)
+        # the drive oscilloscope: attributes and defaults as read on the X3 (2026-11-07, 2026-11-08)
         for idn, data, attr, unit, lo, hi in (
                 ("P-0-0020.0.0", binary(0), 0x00010001, "--", "--", "--"),
                 ("P-0-0028.0.0", binary(0), 0x00010001, "--", "--", "--"),
                 ("P-0-0029.0.0", binary(0), 0x70010001, "--", "--", "--"),
-                ("P-0-0030.0.0", binary(1), 0x00010001, "--", "--", "--"),
+                ("P-0-0030.0.0", "3", 0x00110001, "--", "1", "4"),
                 ("P-0-0031.0.0", "1000", 0x00120001, "\u00b5s", "125", "8000000"),
-                ("P-0-0032.0.0", "4096", 0x00110001, "--", "1", "4096"),
-                ("P-0-0033.0.0", "0", 0x00110001, "--", "0", "4096"),
+                ("P-0-0032.0.0", "4096", 0x00110001, "--", "1", "8192"),
+                ("P-0-0033.0.0", "0", 0x00110001, "--", "0", "8192"),
+                ("P-0-0035.0.0", "0", 0x70110001, "--", "--", "--"),
+                ("P-0-0035.0.1", "0 0", 0x70160001, "--", "--", "--"),
+                ("P-0-0036.0.0", binary(0), 0x00010001, "--", "--", "--"),
+                ("P-0-0037.0.0", binary(0), 0x70010001, "--", "--", "--"),
                 ("P-0-0027.0.0", "0", 0x00220001, "--", "--", "--"),
                 ("P-0-0136.0.0", binary(0), 0x00010001, "--", "--", "--"),
                 ("P-0-0150.0.0", "0", 0x70110001, "--", "--", "--")):
@@ -269,7 +273,10 @@ class FakeAxis:
         self.set("P-0-0556.0.0", "0b0000.0000.0000.0000.0010.0000.0000.0001", 0x40020001)
         self.set("P-0-4090.0.0", "0x0000", 0x00310001)
         self.defaults_loaded = []  # kinds of C07 run, for tests
-        self.scope_started = None
+        self.scope_started = None      # monotonic time of the start, while recording
+        self.scope_start_wall = None
+        self.scope_trig = None         # (monotonic, wall clock) of the trigger
+        self.manual_prev = 0
         self.refresh()
 
     def set(self, idn, data, attribute, unit="--", lo="--", hi="--", max_len=0):
@@ -295,8 +302,14 @@ class FakeAxis:
                 if idn in self.params:
                     self.params[idn]["data"] = text
         now = time.monotonic()
-        if self.scope_started is not None and now - self.scope_started > 0.8:
-            self.scope_record()
+        if self.scope_started is not None:
+            sig = self.params["P-0-0026.0.0"]["data"]
+            if self.scope_trig is None and sig != "P-0-0136" and now - self.scope_started > 0.8:
+                self.scope_trigger()                    # a signal trigger: "the signal crosses the level" after 0.8 s
+            if self.scope_trig is not None:
+                dt = int(self.params["P-0-0031.0.0"]["data"]) / 1e6
+                if now - self.scope_trig[0] >= int(self.params["P-0-0033.0.0"]["data"]) * dt:
+                    self.scope_record()
         for idn, until in list(self.command_until.items()):
             p = self.params[idn]
             if d.parse_int(p["data"]) == 0:
@@ -306,27 +319,53 @@ class FakeAxis:
                 p["dataState"] = 0b0111 if now < until else 0b0011
 
     def written(self, idn):
-        """Effects of plain writes: P-0-0028 bit 0 starts / stops the oscilloscope."""
+        """Effects of plain writes: P-0-0028 bit 0 starts / stops the oscilloscope, P-0-0136 is the manual trigger."""
+        if idn == "P-0-0136.0.0":
+            on = d.parse_int(self.params[idn]["data"]) & 1
+            rising = on and not self.manual_prev
+            self.manual_prev = on
+            if (rising and self.scope_started is not None and self.scope_trig is None
+                    and self.params["P-0-0026.0.0"]["data"] == "P-0-0136"):
+                level = float(d.parse_int(self.params["P-0-0027.0.0"]["data"]) or 0)
+                if level < 1 and int(self.params["P-0-0030.0.0"]["data"]) & 1:       # from <= level to > level
+                    self.scope_trigger()
+            return
         if idn != "P-0-0028.0.0":
             return
         start = bool(d.parse_int(self.params[idn]["data"]) & 1)
         status = self.params["P-0-0029.0.0"]
         if not start:
             self.scope_started = None
+            self.scope_trig = None
             status["data"] = binary(d.parse_int(status["data"]) & ~0b11)
             return
         if self.params["P-0-0026.0.0"]["data"] in ("S-0-0000", ""):
             status["data"] = binary(1 << 7)             # trigger error: no trigger signal
             return
         self.scope_started = time.monotonic()
+        self.scope_start_wall = time.time()
+        self.scope_trig = None
         status["data"] = binary(0b11)                   # recording, trigger started
         self.params["P-0-0150.0.0"]["data"] = "0"
 
+    def scope_trigger(self):
+        self.scope_trig = (time.monotonic(), time.time())
+        s = int(self.scope_trig[1])
+        self.params["P-0-0035.0.1"]["data"] = f"{int(round((self.scope_trig[1] - s) * 1e9))} {s}"     # ns, Unix s
+        self.params["P-0-0029.0.0"]["data"] = binary(0b1101)       # recording, internal trigger, trigger done
+
     def scope_record(self):
-        """The recording finished: fill the lists of measured values (raw 4-byte hex, scaled by the signal's decimals)."""
-        self.scope_started = None
+        """The values after the trigger are recorded: fill the lists as DRIVE Connect gives them on the XCS2 (scaled
+        text with the signal's decimals). The signals are functions of the wall clock, the same on every axis, so a
+        multi-axis recording can be checked for alignment."""
         n = int(self.params["P-0-0032.0.0"]["data"])
         dt = int(self.params["P-0-0031.0.0"]["data"]) / 1e6
+        after = min(n, int(self.params["P-0-0033.0.0"]["data"]))
+        t_trig = self.scope_trig[1]
+        before = min(n - after, int((t_trig - self.scope_start_wall) / dt))     # the memory holds what came before
+        valid = before + after
+        self.scope_started = None
+        self.scope_trig = None
         for sel, data in zip(SCOPE_SIGNAL_SEL, SCOPE_DATA):
             sig = self.params[sel]["data"]
             if sig in ("S-0-0000", ""):
@@ -336,12 +375,13 @@ class FakeAxis:
             dec = d.decode_attribute(src.get("attribute")).get("decimals", 0)
             amp, freq = SCOPE_WAVES.get(sig, (100.0, 1.0))
             vals = []
-            for i in range(n):
-                t = i * dt
-                v = amp * math.sin(2 * math.pi * freq * t + self.phase) + 0.03 * amp * math.sin(2 * math.pi * 37 * t)
-                vals.append("0x%08X" % (int(round(v * 10 ** dec)) & 0xFFFFFFFF))
+            for i in range(valid):
+                t = (t_trig + (i - before) * dt) % 3600          # value `before` is the trigger
+                v = amp * math.sin(2 * math.pi * freq * t) + 0.03 * amp * math.sin(2 * math.pi * 37 * t)
+                vals.append(f"{v:.{dec}f}")
             self.params[data]["data"] = " ".join(vals)
-        self.params["P-0-0150.0.0"]["data"] = str(n)
+            self.params[data]["unit"] = src.get("unit", "--")
+        self.params["P-0-0150.0.0"]["data"] = str(valid)
         self.params["P-0-0029.0.0"]["data"] = binary(0b11100)      # trigger seen, delay done: values readable
 
     def command(self, idn):
