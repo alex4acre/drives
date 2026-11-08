@@ -22,6 +22,12 @@ static files and the active configuration's load/save hooks: app/framework/web.p
   POST /axes/<drive>/<sub>/backup                 {"name", "kind": all|backup|modified} save the axis to a file
   POST /axes/<drive>/<sub>/load                   {"name", "set": 0..2} load a file into the axis
   GET  /axes/<drive>/<sub>/parjob                 state of the last backup / load of the axis
+  GET/POST /axes/<drive>/<sub>/setup             setup mode (easy startup, C4700): state / {"active": true|false}
+  POST /axes/<drive>/<sub>/setup/power            {"on": true|false} drive enable in setup mode (P-0-0120)
+  POST /axes/<drive>/<sub>/jog                    {"direction": "+"|"-"|"stop"}; repeat every 200 ms while held
+  POST /axes/<drive>/<sub>/step                   {"distance": n} relative move from the actual position
+  GET/POST/DELETE /axes/<drive>/<sub>/autotune    C1800: last result / start {"enable": bool} / cancel
+  POST /axes/<drive>/<sub>/autotune/undo          write the values from before the last autotune back
   GET  /recordings, POST /recordings              saved oscilloscope recordings (app data)
   GET  /recordings/<name>
   GET  /scope, POST /scope, DELETE /scope         multi-axis oscilloscope: state / start (app/scope.py validate) / stop
@@ -64,6 +70,15 @@ class RequestHandler(ApiHandler):
         ("POST", AXIS + r"/backup", "post_backup"),
         ("POST", AXIS + r"/load", "post_load"),
         ("GET", AXIS + r"/parjob", "get_parjob"),
+        ("GET", AXIS + r"/setup", "get_setup"),
+        ("POST", AXIS + r"/setup", "post_setup"),
+        ("POST", AXIS + r"/setup/power", "post_power"),
+        ("POST", AXIS + r"/jog", "post_jog"),
+        ("POST", AXIS + r"/step", "post_step"),
+        ("GET", AXIS + r"/autotune", "get_autotune"),
+        ("POST", AXIS + r"/autotune", "post_autotune"),
+        ("DELETE", AXIS + r"/autotune", "delete_autotune"),
+        ("POST", AXIS + r"/autotune/undo", "post_autotune_undo"),
         ("GET", r"/recordings", "get_recordings"),
         ("POST", r"/recordings", "post_recording"),
         ("GET", r"/recordings/([^/]+)", "get_recording"),
@@ -145,6 +160,42 @@ class RequestHandler(ApiHandler):
 
     def get_parjob(self, drv, sub):
         self.send_json(200, core.parjob(drv, sub))
+
+    def get_setup(self, drv, sub):
+        self.send_json(200, core.setup.state(self.token(), drv, sub))
+
+    def post_setup(self, drv, sub):
+        active = self.read_json().get("active")
+        if not isinstance(active, bool):
+            raise ValueError('{"active": true|false} is needed')
+        tools = core.setup
+        self.send_json(200, (tools.start if active else tools.stop)(self.token(), drv, sub))
+
+    def post_power(self, drv, sub):
+        on = self.read_json().get("on")
+        if not isinstance(on, bool):
+            raise ValueError('{"on": true|false} is needed')
+        self.send_json(200, core.setup.power(self.token(), drv, sub, on))
+
+    def post_jog(self, drv, sub):
+        self.send_json(200, core.setup.jog(self.token(), drv, sub, self.read_json().get("direction")))
+
+    def post_step(self, drv, sub):
+        self.send_json(200, core.setup.step(self.token(), drv, sub, self.read_json().get("distance")))
+
+    def get_autotune(self, drv, sub):
+        core.axis_path(drv, sub)
+        self.send_json(200, core.setup.autotune(drv, sub))
+
+    def post_autotune(self, drv, sub):
+        self.send_json(202, core.setup.start_autotune(self.token(), drv, sub, self.read_json().get("enable", True)))
+
+    def delete_autotune(self, drv, sub):
+        core.axis_path(drv, sub)
+        self.send_json(200, core.setup.cancel_autotune(drv, sub))
+
+    def post_autotune_undo(self, drv, sub):
+        self.send_json(200, core.setup.undo_autotune(self.token(), drv, sub))
 
     def get_recordings(self):
         self.send_json(200, core.recordings())

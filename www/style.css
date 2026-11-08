@@ -352,3 +352,13 @@ body.scope-window .layout { grid-template-columns: 1fr; }
 .nav-back:disabled { opacity: .35; }
 .ov-links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 body.scope-window .nav-back { display: none; }
+
+/* setup mode, jog, autotune (pages-setup.js) */
+.de-btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.de-btns > button { width: 120px; padding-left: 4px; padding-right: 4px; white-space: nowrap; }   /* one size (user) */
+button.jog { touch-action: none; user-select: none; -webkit-user-select: none; }
+button.jog.on { background: var(--accent); color: var(--accent-text, #fff); border-color: transparent; }
+.de-cmp { width: 100%; }
+.de-cmp thead th { text-align: left; font-weight: 600; color: var(--muted); }
+.de-cmp td.chg { font-weight: 600; color: var(--accent); }
+.de-out.bad { color: var(--err); }

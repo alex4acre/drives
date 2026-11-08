@@ -276,6 +276,38 @@ class FakeAxis:
         self.set("S-0-0602.2.1", "65535", ATTR_PM_ONLY | 1)
         self.set("P-0-0556.0.0", "0b0000.0000.0000.0000.0010.0000.0000.0001", 0x40020001)
         self.set("P-0-4090.0.0", "0x0000", 0x00310001)
+        # setup mode (easy startup), positioning in setup mode, autotune: made up from the reference book (never read)
+        self.set("P-0-4085.0.0", binary(0), ATTR_CMD)
+        self.set("P-0-0162.0.0", binary(0), ATTR_CMD)
+        self.set("P-0-0120.0.0", binary(0x1000), 0x00010000)            # bit 12 set, as on the XCS2 at .22
+        self.set("P-0-1450.0.0", "0.0000", 0x04220000, unit="deg")
+        self.set("P-0-1451.0.0", "10.0000", 0x04220000, unit="rpm")
+        self.set("P-0-1452.0.0", "100.000", 0x03220000, unit="rad/s^2")
+        self.set("P-0-1453.0.0", "100.000", 0x03220000, unit="rad/s^2")
+        self.set("P-0-1456.0.0", "0.000", 0x03220000, unit="rad/s^3")
+        self.set("P-0-1454.0.0", binary(0), 0x00010000)
+        self.set("P-0-1455.0.0", binary(0), ATTR_BIN_RO)
+        self.set("P-0-0165.0.0", "0b0000.0000.0000.0000.0000.0010.1111.1011", 0x00020000)   # 0x2FB as on .22
+        self.set("P-0-0163.0.0", "1.0", 0x01120000)
+        self.set("P-0-0164.0.0", "0", 0x00110000, lo="0", hi="4")
+        self.set("P-0-0166.0.0", "0.0000", 0x04220000, unit="deg")
+        self.set("P-0-0167.0.0", "0.0000", 0x04220000, unit="deg")
+        self.set("P-0-0169.0.0", "0.0000", 0x04220000, unit="deg")
+        self.set("P-0-0170.0.0", "0.000", 0x03220000, unit="rad/s^2")
+        self.set("P-0-0171.0.0", "0.0000", 0x04220000, unit="rpm")
+        self.set("P-0-0168.0.0", "0.000", 0x73220000, unit="rad/s^2")
+        self.set("P-0-0181.0.0", "0 0 0 0 0", 0x00540000, unit="Hz")
+        self.set("P-0-0182.0.0", "0 0 0 0 0", 0x00540000, unit="Hz")
+        if "S-0-0348.0.0" not in self.params or self.params["S-0-0348.0.0"].get("attribute") == ATTR_RW:
+            self.set("S-0-0348.0.0", "0.0", 0x01220000, unit="%")
+        self.setup = False             # P-0-0115 bit 11
+        self.cmd_fail = set()          # commands that ended with an error (dataState error bit)
+        self.pos = 0.0                 # position in setup mode (deg)
+        self.vel = 0.0
+        self.jog = 0                   # +1 / -1 while jogging
+        self.target = None             # position a step moves to
+        self.last_t = time.monotonic()
+        self.tune_runs = 0
         self.defaults_loaded = []  # kinds of C07 run, for tests
         self.scope_started = None      # monotonic time of the start, while recording
         self.scope_start_wall = None
@@ -289,12 +321,14 @@ class FakeAxis:
 
     def refresh(self):
         """Status parameters and moving actual values from the simulated state."""
-        word = STATE_WORD[self.state] | (1 << 13 if self.error else 0)
+        word = STATE_WORD[self.state] | (1 << 13 if self.error else 0) | (1 << 11 if getattr(self, "setup", False) else 0)
         self.params[d.AXIS_STATUS]["data"] = binary(word)
         self.params["S-0-0135.0.0"]["data"] = binary(word & 0xE000)
         self.params[d.STM_STATUS]["data"] = str(MODE_VALUE[self.mode])
         self.params[d.DIAG_TEXT]["data"] = (self.error or self.diag) + " "      # the drive pads it
-        if self.state == "AF":
+        if getattr(self, "setup", False):
+            self.move()
+        elif self.state == "AF":
             t = time.time() + self.phase
             self.params["S-0-0051.0.0"]["data"] = f"{100 * math.sin(t / 3):.4f}"
             self.params["S-0-0040.0.0"]["data"] = f"{2000 * math.cos(t / 3):.4f}"
@@ -319,11 +353,65 @@ class FakeAxis:
             if d.parse_int(p["data"]) == 0:
                 p["dataState"] = 0
                 del self.command_until[idn]
+                self.cmd_fail.discard(idn)
+            elif idn in self.cmd_fail:
+                p["dataState"] = 0b1011
             else:
                 p["dataState"] = 0b0111 if now < until else 0b0011
 
+    def move(self):
+        """Setup mode: the position follows the jog / step at P-0-1451 (taken as deg/s)."""
+        now = time.monotonic()
+        dt, self.last_t = now - self.last_t, now
+        v = abs(float(self.params["P-0-1451.0.0"]["data"] or 0))
+        self.vel = 0.0
+        if self.state == "AF":
+            if self.jog:
+                self.vel = self.jog * v
+            elif self.target is not None:
+                rest = self.target - self.pos
+                self.vel = math.copysign(min(v, abs(rest) / dt if dt else v), rest) if rest else 0.0
+                if abs(rest) < 1e-6:
+                    self.target = None
+        self.pos += self.vel * dt
+        self.params["S-0-0051.0.0"]["data"] = f"{self.pos:.4f}"
+        self.params["S-0-0040.0.0"]["data"] = f"{self.vel:.4f}"
+        if "S-0-0386.0.0" in self.params:
+            self.params["S-0-0386.0.0"]["data"] = f"{self.pos:.4f}"
+
+    def setup_written(self, idn):
+        """P-0-0120 (drive enable in setup mode) and P-0-1454 (jog / step)."""
+        if idn == "P-0-0120.0.0" and self.setup:
+            v = d.parse_int(self.params[idn]["data"]) or 0
+            if v & 0xC000 == 0xC000 and self.state in ("bb", "Ab") and not self.error:
+                self.move()
+                self.state = "AF"
+                self.diag = "A0161 Drive-controlled positioning"
+            elif v & 0xC000 != 0xC000 and self.state == "AF":
+                self.move()
+                self.jog, self.target = 0, None
+                self.state = "Ab"
+                self.diag = "A0012 Control and power sections ready for operation"
+        if idn == "P-0-1454.0.0":
+            v = d.parse_int(self.params[idn]["data"]) or 0
+            old = d.parse_int(self.params["P-0-1455.0.0"]["data"]) or 0
+            self.params["P-0-1455.0.0"]["data"] = binary(v & 1)
+            if not (self.setup and self.state == "AF"):
+                return
+            self.move()
+            bits = v & 0b1_0000_0110
+            self.jog = {0b010: 1, 0b100: -1}.get(bits, 0)
+            if bits == 0b110:
+                self.target = None
+            if bits == 0 and (v & 1) != (old & 1):           # positioning, block taken by the toggle
+                value = float(self.params["P-0-1450.0.0"]["data"] or 0)
+                self.target = (self.pos + value) if v & 0b1000 else value
+
     def written(self, idn):
         """Effects of plain writes: P-0-0028 bit 0 starts / stops the oscilloscope, P-0-0136 is the manual trigger."""
+        if idn in ("P-0-0120.0.0", "P-0-1454.0.0"):
+            self.setup_written(idn)
+            return
         if idn == "P-0-0136.0.0":
             on = d.parse_int(self.params[idn]["data"]) & 1
             rising = on and not self.manual_prev
@@ -391,6 +479,38 @@ class FakeAxis:
     def command(self, idn):
         """A command parameter was set to 3: finish it after a moment, with its effect."""
         self.command_until[idn] = time.monotonic() + 0.3
+        if idn == "P-0-4085.0.0":                 # C4700 setup mode: no error, ready; PM -> OM by itself
+            if self.error or self.state == "--":
+                self.cmd_fail.add(idn)
+                return
+            self.setup = True
+            self.move()
+            self.pos = float(self.params["S-0-0051.0.0"]["data"] or 0)
+            self.mode = "OM"
+            if self.state == "AF":                   # the master's drive enable no longer counts
+                self.state = "Ab"
+            self.diag = "A0012 Control and power sections ready for operation"
+            return
+        if idn == "P-0-0162.0.0":                 # C1800 autotune: setup mode and drive enable needed
+            if not self.setup or self.state != "AF":
+                self.cmd_fail.add(idn)
+                return
+            self.command_until[idn] = time.monotonic() + 1.5
+            self.tune_runs += 1
+            ctrl = d.parse_int(self.params["P-0-0165.0.0"]["data"]) or 0
+            if ctrl & 2:
+                self.params["S-0-0100.0.0"]["data"] = f"{float(self.params['S-0-0100.0.0']['data']) * 1.25:.4f}"
+                self.params["S-0-0101.0.0"]["data"] = "4.5"
+            if ctrl & 4:
+                self.params["S-0-0104.0.0"]["data"] = "3.10"
+            if ctrl & 8:
+                self.params["P-0-0182.0.0"]["data"] = "412 0 0 0 0"
+                self.params["P-0-0181.0.0"]["data"] = "355 0 0 0 0"
+            if ctrl & 32:
+                self.params["P-0-4010.0.0"]["data"] = "0.000310"
+            if ctrl & 128:
+                self.params["P-0-0168.0.0"]["data"] = "812.500"
+            return
         if idn == d.CLEAR_ERROR and self.error:
             if self.error.startswith("F2008") and not d.parse_int(self.params["P-0-0556.0.0"]["data"]) & 0b1000:
                 self.load_motor_values()             # clearing F2008 runs C0700 unless P-0-0556 bit 3
@@ -598,6 +718,11 @@ class FakeBus(fakebus.FakeBus):
                 p["data"] = binary(d.parse_int(value))
                 if d.parse_int(value) == d.CMD_START:
                     ax.command(parts[4])
+                elif d.parse_int(value) == d.CMD_CLEAR and parts[4] == "P-0-4085.0.0" and ax.setup:
+                    ax.move()                            # setup mode off: master communication again
+                    ax.setup, ax.jog, ax.target = False, 0, None
+                    if ax.state == "AF":
+                        ax.state = "Ab"
                 ax.refresh()
                 return
             if attr["format"] in ("unsigned", "signed"):

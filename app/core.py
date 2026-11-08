@@ -29,6 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 from app import drive as d
 from app import parfile
 from app.scope import ScopeJob
+from app.setup import SetupTools
 from app.framework.appdata import JsonFile
 from app.framework.bus import BusError
 
@@ -114,6 +115,7 @@ class Core:
         self.rec_dir = os.path.join(data_dir, "recordings")         # saved oscilloscope recordings
         self.index = os.path.join(data_dir, "parfiles.json")         # backup type and axis of the files made here
         self.scope = ScopeJob(self)                                  # the multi-axis oscilloscope (app/scope.py)
+        self.setup = SetupTools(self, data_dir)                      # setup mode, jog, autotune (app/setup.py)
 
     @property
     def config(self) -> dict:
@@ -126,6 +128,7 @@ class Core:
         pass
 
     def stop(self):
+        self.setup.stop_jogs()                  # before _stop: a jog must not outlive the app
         self._stop.set()
         self.scope.cancel.set()
         self.reads.stop()
@@ -288,6 +291,7 @@ class Core:
                 "mode": d.axis_mode(values.get(d.STM_STATUS)),
                 "diagnosis": d.diagnosis(values.get(d.DIAG_TEXT)),
                 "raw": {k: values.get(k) for k in d.STATUS_IDNS}, "errors": errors,
+                "setup": bool((d.parse_int(values.get(d.AXIS_STATUS)) or 0) & (1 << 11)),   # P-0-0115 bit 11
                 "online": not errors}
 
     # --- commands ------------------------------------------------------------------------------------------
@@ -297,6 +301,7 @@ class Core:
         does (manual 8.3.3). Returns the command status and the diagnosis afterwards."""
         idn = d.normalize_idn(idn)
         path = self.param_path(drive, sub, idn)
+        self.setup.refuse_in_setup(token, drive, sub, idn)        # no C2200 in setup mode
         result = "busy"
         with self.bus.session(token):
             raw = self.bus.read(path)

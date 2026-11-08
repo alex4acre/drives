@@ -177,6 +177,8 @@ async function fillAxis(drv, ax, ul) {
     ["Measuring systems", "Encoders: type, evaluation, gearbox, homed state, monitoring", () => openDialog("measuring")],
     ["Drive control loops", "Velocity and position controller, feedforward, filters, following error", () => openDialog("loops")],
     ["Power supply", "Mains, DC bus, braking resistor, power and energy", () => openDialog("power")],
+    ["Setup mode", "Move the axis from this page without the control (easy startup): drive enable, jog, steps", () => openDialog("setup")],
+    ["Autotune", "Automatic control loop setting (C1800) with the values before and after, and Undo", () => openDialog("autotune")],
     ["Parameter backup", "Save the parameters to a file on the controller (all, backup, modified) or load a file", () => openDialog("backup")],
   ]) {
     const n = node(label, { depth: 2, leaf: true, title, onclick: (_, row) => { selectAxis(drv, ax, row.closest("li").parentElement.previousElementSibling, true); markSelected(row); open(); } });
@@ -868,7 +870,8 @@ function navButtons() {
 for (const [name, label] of [["openDrives", "Drives"], ["openDriveOverview", "the drive overview"], ["openOverview", "the overview"],
   ["openLimits", "Limits"], ["openMasterComm", "Master communication"], ["openDiagnostics", "Diagnostics"],
   ["openMeasuring", "Measuring systems"], ["openLoops", "Drive control loops"], ["openPower", "Power supply"],
-  ["openCommissioning", "Commissioning"], ["openBackup", "Parameter backup"], ["openScaling", "Scaling"]]) {
+  ["openCommissioning", "Commissioning"], ["openBackup", "Parameter backup"], ["openScaling", "Scaling"],
+  ["openSetup", "Setup mode"], ["openAutotune", "Autotune"]]) {
   const f = window[name];
   window[name] = function (...args) {
     navRecord(name, label, () => window[name](...args));
