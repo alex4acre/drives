@@ -115,9 +115,12 @@ function driveNode(drv) {
   const title = drv.error ? "This drive could not be read: " + drv.error
     : `Drive ${drv.id}\nInterface ${drv.interface || "-"}, protocol ${drv.commProtocol || "-"}, address ${drv.address || "-"}`;
   const li = node(label, {
-    sub: drv.interface || "", title,
+    sub: drv.interface || "", title: title + (drv.error ? "" : "\nClick for the drive's overview"),
     fill: (ul) => { for (const ax of drv.axes) ul.appendChild(axisNode(drv, ax)); },
+    // the drive's overview: type plate, connectors, supply, its axes (user 2026-11-08)
+    onclick: drv.error ? undefined : async (item) => { openDriveOverview(drv.id); await item.expand(true); },
   });
+  li.firstChild.dataset.drive = drv.id;
   if (drv.error) li.appendChild(el("div", "drive-err", drv.error));
   li.expand(true);
   return li;
@@ -165,7 +168,7 @@ async function fillAxis(drv, ax, ul) {
   }
   const have = new Set(idns);
   for (const [label, title, open] of [
-    ["Overview", "Device and axis overview: type plate, connectors, state, live actual values", () => openOverview()],
+    ["Overview", "The main values of every page of this axis, each with a link to its page", () => openOverview()],
     ["Commissioning", "The essential parameters for putting the axis into operation: on one page or step by step", () => openDialog("commissioning")],
     ["Scaling", "Dialog: units of position, velocity, acceleration, torque; gear and feed constant", () => openDialog("scaling")],
     ["Limits", "Motion limit values and current limitation", () => openDialog("limits")],
@@ -225,7 +228,8 @@ function markSelected(row) {
 
 function selectAxis(drv, ax, row, keepPage) {
   const changed = !S.sel || S.sel.drive !== drv.id || S.sel.sub !== ax.id;
-  document.querySelectorAll(".tree .node[data-axis]").forEach((n) => n.classList.remove("sel"));
+  S.drivePage = null;
+  document.querySelectorAll(".tree .node[data-axis], .tree .node[data-drive]").forEach((n) => n.classList.remove("sel"));
   if (row) row.classList.add("sel");
   S.sel = { drive: drv.id, sub: ax.id, label: `${drv.deviceType || drv.id} · ${ax.name}` };
   $("statusbar").hidden = false;
@@ -241,10 +245,8 @@ function selectAxis(drv, ax, row, keepPage) {
     showStatus(S.status[key(drv.id, ax.id)]);
     pollStatus();
     pollReadAll();
-    if (!keepPage) openOverview();
-  } else if (!keepPage && $("page-view").hidden && $("params-view").hidden) {
-    openOverview();
   }
+  if (!keepPage) openOverview();             // a click on the axis always shows its overview
 }
 
 // one panel at a time in the work area
@@ -284,7 +286,7 @@ async function selectByKey(drive, sub, tab) {
     });
     await row.parentElement.expand(true);
   }
-  openOverview(tab);
+  openOverview();
 }
 
 function showStatus(st) {
@@ -434,6 +436,7 @@ function openView(row, view) {
 
 function showView(view) {
   S.view = view;
+  navRecord(view.kind === "search" ? "search" : "list:" + view.title, view.kind === "search" ? "the search" : view.title, () => showView(view));
   const gen = ++S.gen;
   showPanel("params-view");
   const pages = Math.max(1, Math.ceil(view.idns.length / PAGE));
@@ -821,5 +824,58 @@ async function start() {
   every(3000, () => pollTable().catch(() => {}));
   every(5000, pollDots);
 }
+
+// --- back: the pages and lists opened before, inside this window (user 2026-11-08) ------------------------------------
+
+const NAV = { stack: [], cur: null, replay: false };
+
+function navRecord(name, label, go) {
+  const sel = S.sel ? { drive: S.sel.drive, sub: S.sel.sub } : null;
+  const place = { key: `${name}@${sel ? sel.drive + "/" + sel.sub : ""}${S.drivePage ? "#drive" : ""}`, label, go, sel, drivePage: S.drivePage };
+  if (NAV.cur && !NAV.replay && NAV.cur.key !== place.key) {
+    NAV.stack.push(NAV.cur);
+    if (NAV.stack.length > 40) NAV.stack.shift();
+  }
+  NAV.cur = place;                            // a tab change or another page of a list replaces the entry
+  NAV.replay = false;
+  navButtons();
+}
+
+function navBack() {
+  const p = NAV.stack.pop();
+  if (!p) return;
+  NAV.replay = true;
+  if (p.sel && !p.drivePage && (!S.sel || S.drivePage || S.sel.drive !== p.sel.drive || S.sel.sub !== p.sel.sub)) {
+    const drv = S.drives.find((x) => x.id === p.sel.drive);
+    const ax = drv && drv.axes.find((a) => a.id === p.sel.sub);
+    if (ax) selectAxis(drv, ax, document.querySelector(`[data-axis="${CSS.escape(key(drv.id, ax.id))}"]`), true);
+  }
+  NAV.replay = true;
+  p.go();
+}
+
+function navButtons() {
+  const prev = NAV.stack[NAV.stack.length - 1];
+  for (const id of ["page-back", "list-back"]) {
+    const b = $(id);
+    if (!b) continue;
+    b.disabled = !prev;
+    b.title = prev ? `Back to ${prev.label}` : "Nothing opened before";
+  }
+}
+
+// every page opener records itself (tabs pass their tab, so Back reopens the same tab)
+for (const [name, label] of [["openDrives", "Drives"], ["openDriveOverview", "the drive overview"], ["openOverview", "the overview"],
+  ["openLimits", "Limits"], ["openMasterComm", "Master communication"], ["openDiagnostics", "Diagnostics"],
+  ["openMeasuring", "Measuring systems"], ["openLoops", "Drive control loops"], ["openPower", "Power supply"],
+  ["openCommissioning", "Commissioning"], ["openBackup", "Parameter backup"], ["openScaling", "Scaling"]]) {
+  const f = window[name];
+  window[name] = function (...args) {
+    navRecord(name, label, () => window[name](...args));
+    return f.apply(this, args);
+  };
+}
+$("page-back").onclick = navBack;
+$("list-back").onclick = navBack;
 
 start();

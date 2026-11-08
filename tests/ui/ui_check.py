@@ -86,42 +86,61 @@ try:
     b.shot("1-drives")
     # open the XCS overview from the table
     b.js("[...document.querySelectorAll('#drives-body tr.drow')].find(r => r.textContent.includes('XCS-7260109033456')).querySelector('td:nth-child(2) .linkbtn').click()")
-    b.check(b.until("!$('page-view').hidden && $('page-title').textContent.startsWith('Overview')"), "device overview opens")
+    b.check(b.until("!$('page-view').hidden && $('page-title').textContent.startsWith('Overview')"), "axis overview opens")
     # 0.5.1: boxes start folded and a folded box reads nothing; opening one reads its parameters
     b.check(b.until("document.querySelectorAll('#page-body fieldset.gb').length >= 4 && [...document.querySelectorAll('#page-body fieldset.gb')].every(f => f.classList.contains('folded'))"),
             "first visit: every box folded")
     b.js("window.__reads = []; const f0 = window.fetch; window.fetch = (u, o) => { if (String(u).includes('/params?')) window.__reads.push(decodeURIComponent(String(u))); return f0(u, o); }")
-    b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Device').click()")      # reopen the page
+    b.js(f"{axis(XCS)}.parentElement.querySelector('.node[data-page=\"overview\"] .label').click()")      # reopen the page
     time.sleep(1.5)
     b.check(b.js("return window.__reads.length") == 0, "folded boxes: no parameter reads")
-    b.js("[...document.querySelectorAll('.gb-fold')].find(x => x.textContent === 'Type plate').click()")
-    b.check(b.until("[...document.querySelectorAll('#page-body output')].some(x => x.textContent === 'R911426583')"), "opened box reads its values")
-    b.check(b.js("return window.__reads.length === 1 && window.__reads[0].includes('S-0-1300.0.11') && !window.__reads[0].includes('S-0-0383')"),
+    b.js("[...document.querySelectorAll('.gb-fold')].find(x => x.textContent === 'Motor and encoder').click()")
+    b.check(b.until("[...document.querySelectorAll('#page-body output')].some(x => x.textContent.startsWith('MS2S02-A0BYN'))"), "opened box reads its values")
+    b.check(b.js("return window.__reads.length === 1 && window.__reads[0].includes('S-0-0141') && !window.__reads[0].includes('S-0-0383')"),
             "only that box's parameters read")
     b.shot("1a-folded-first")
     # from here on every box opens unless the check folded it itself (stored "1"), so the page checks see the values
     b.js("const g = Storage.prototype.getItem; Storage.prototype.getItem = function (k) { const v = g.call(this, k); return v === null && String(k).startsWith('de-fold:') ? '0' : v; }")
-    b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Device').click()")
-    b.check(b.until("$('page-body').textContent.includes('MS2S02-A0BYN')"), "motor type at XD03")
-    b.check(b.until("[...document.querySelectorAll('#page-body output')].some(x => x.textContent === 'R911426583')"), "type plate: order number")
-    b.check(b.js("return !document.querySelector('#page-body svg')"), "no drawings on the device tab")
-    b.check(b.until("document.querySelector('#page-body meter') && [...document.querySelectorAll('table.de-conn td')].some(td => td.textContent.includes('Operational'))"),
-            "meters and EtherCAT state at XF21/22")
-    b.check(b.until("$('page-body').textContent.includes('172.31.254.1')"), "EoE IP at the bus connector")
-    layout(b, "device tab")
-    b.check(b.js("const gs = [...document.querySelectorAll('#page-body .de-grid > fieldset.gb')]; const w = document.querySelector('#page-body .de-grid').getBoundingClientRect().width; return gs.every(g => Math.abs(g.getBoundingClientRect().width - w) < 2)"),
-            "boxes span the page width")
-    b.shot("1b-device")
-    b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Axis').click()")
+    b.js(f"{axis(XCS)}.parentElement.querySelector('.node[data-page=\"overview\"] .label').click()")
     POS = "[...document.querySelectorAll('table.de-t tr')].find(r => r.querySelector('th')?.textContent === 'Position' && r.querySelector('output.live'))"
-    b.check(b.until(POS + "?.querySelector('output').textContent.match(/\\d/)"), "axis tab: live position")
+    b.check(b.until(POS + "?.querySelector('output').textContent.match(/\\d/)"), "axis overview: live position")
     pos = b.js(f"return {POS}.querySelector('output').textContent")
     time.sleep(2.5)
     b.check(b.js(f"return {POS}.querySelector('output').textContent") != pos, "live position changes")
     b.check(b.until("[...document.querySelectorAll('output.de-out')].some(o => o.textContent.startsWith('In operation, torque on'))"),
             "axis state decoded from P-0-0115")
-    layout(b, "axis tab")
+    b.check(b.until("[...document.querySelectorAll('output.de-out')].some(o => o.textContent.startsWith('XG20 (onboard): ctrlX SENSE'))"), "motor encoder summary")
+    b.check(b.js("return document.querySelectorAll('#page-body fieldset.gb .gb-link').length >= 8"), "summary boxes link to their pages")
+    b.check(b.js("return [...document.querySelectorAll('#page-body .gb-link')].map(x => x.textContent).join('|').includes('Current limitation')"), "current limitation box")
+    b.check(b.until("$('page-body').textContent.includes('Operational')"), "EtherCAT state on the axis overview")
+    layout(b, "axis overview")
     b.shot("1c-axis")
+    # S-0-0095: the diagnosis text can go on the watchlist (status bar and the Diagnosis row)
+    b.js("const e = $('st-diag'); const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('contextmenu', {clientX: r.left + 5, clientY: r.top + 5, bubbles: true, cancelable: true}))")
+    b.check(b.until("$('ctx-watch-add')?.textContent === 'Add S-0-0095 to the watchlist'"), "right-click the diagnosis: S-0-0095")
+    b.js("document.body.click()")
+    # the drive: device data once, its axes in a table
+    b.js("document.querySelector('[data-drive=\"XCS-7260109033456\"]').click()")
+    b.check(b.until("$('page-title').textContent.startsWith('Drive') && $('statusbar').hidden"), "drive overview opens, no axis status bar")
+    b.check(b.until("[...document.querySelectorAll('#page-body output')].some(x => x.textContent === 'R911426583')"), "type plate: order number")
+    b.check(b.until("document.querySelectorAll('#ov-axes tbody tr').length === 1 && document.querySelector('#page-body meter')"), "one axis, supply meters")
+    b.check(b.js("return !document.querySelector('#page-body svg')"), "no drawings on the drive overview")
+    layout(b, "drive overview")
+    b.shot("1b-drive")
+    b.js("document.querySelector('[data-drive=\"XMD-7260207098639\"]').click()")
+    b.check(b.until("document.querySelectorAll('#ov-axes tbody tr').length === 2 && $('page-title').textContent.includes('XMD')"), "two-axis drive: both axes listed")
+    b.check(b.until("[...document.querySelectorAll('#ov-axes tbody tr')].every(r => r.cells[1].textContent !== '–' && r.cells[3].textContent !== '…')"), "axes table: state and motor")
+    b.check(b.js("return [...document.querySelectorAll('.ov-links .linkbtn')].filter(x => x.textContent.startsWith('Axis 2:')).length === 3"), "per-axis connector links")
+    # back: to the XCS drive page, then into an axis from the table and back again
+    b.click("#page-back")
+    b.check(b.until("$('page-title').textContent.startsWith('Drive') && $('page-title').textContent.includes('XCS')"), "Back: previous page")
+    b.js("document.querySelector('#ov-axes tbody tr .linkbtn').click()")
+    b.check(b.until("$('page-title').textContent.startsWith('Overview') && !$('statusbar').hidden"), "Axes table opens the axis overview")
+    # a page as a list, and Back from the list to the page
+    b.js("[...document.querySelectorAll('#page-body > .linkbtn')].find(x => x.textContent.startsWith('Show these parameters as a list')).click()")
+    b.check(b.until("!$('params-view').hidden && document.querySelectorAll('#params-body tr').length > 5"), "overview as a list")
+    b.click("#list-back")
+    b.check(b.until("!$('page-view').hidden && $('page-title').textContent.startsWith('Overview')"), "Back from the list to the page")
     # Scaling dialog in DRIVE Engineering's layout: values of the XCS2 on the X3 (rotary, deg, absolute, motor shaft, rpm, %)
     b.js("[...document.querySelectorAll('.tree .label')].find(e => e.textContent === 'Scaling').click()")
     b.check(b.until("$('page-title').textContent.startsWith('Axis mechanics / scaling')"), "scaling dialog opens")

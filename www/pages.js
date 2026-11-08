@@ -28,119 +28,150 @@ const ECAT_STATE = { 0: "Init (A0004)", 2: "Pre-Operational (A0005)", 3: "Safe-O
 const ready = (idn) => { const w = deWord(idn); return w === null ? null : (w >> 14) & 3; };
 const val = (idn) => (DE.vals[full(idn)] || {}).value;
 
-// --- overview --------------------------------------------------------------------------------------------
+// --- overviews (user 2026-11-08): a drive's overview holds what the device has once (type plate, connectors, supply,
+// its axes); an axis's overview has one summary box per page of the axis, each with the main values and a link ----
 
-let overviewTab = "device";
-
-function openOverview(tab) {
-  if (!S.sel) return;
-  overviewTab = tab || overviewTab;
-  const body = dePage("overview", "Overview", "",
-    [["device", "Device", "Type plate, connectors, temperatures and loads"],
-      ["axis", "Axis", "State, actual values, limits and scaling of the axis"]],
-    overviewTab, openOverview);
-  body.appendChild(overviewTab === "device" ? deviceTab() : axisTab());
-  deFinish(body, null);
+// a link button to a page (of another axis: select it first)
+function ovLink(text, open, hint) {
+  const b = el("button", "linkbtn", text + " ›");
+  b.title = hint || `Open ${text}`;
+  b.onclick = open;
+  return b;
 }
 
-function deviceTab() {
-  const drv = currentDrive() || {};
-  const ax = currentAxis() || {};
+function ovAxis(drv, ax, then) {
+  return () => {
+    const row = document.querySelector(`[data-axis="${CSS.escape(key(drv.id, ax.id))}"]`);
+    selectAxis(drv, ax, row, true);
+    if (row && row.parentElement.expand) row.parentElement.expand(true);
+    then();
+  };
+}
+
+const PS_WORD = "S-0-1720.0.2";
+
+// the drive: read through its first axis (device parameters are the same on every axis)
+function openDriveOverview(driveId) {
+  const drv = S.drives.find((x) => x.id === driveId);
+  if (!drv || !(drv.axes || []).length) return;
+  const ax0 = drv.axes[0];
+  const label = drv.deviceType ? `${drv.deviceType} · ${drv.serialNumber || drv.id}` : drv.id;
+  S.sel = { drive: drv.id, sub: ax0.id, label };
+  S.drivePage = drv.id;
+  $("statusbar").hidden = true;              // no axis chosen: the Axes table shows each axis's state
+  document.querySelectorAll(".tree .node[data-axis]").forEach((n) => n.classList.remove("sel"));
+  const body = dePage("drive", "Drive", "What the device has once. Each axis has its own overview: click it in the tree or in the Axes table.");
+  const dRow = document.querySelector(`[data-drive="${CSS.escape(drv.id)}"]`);
+  if (dRow) dRow.classList.add("sel");
+
   const plate = gb("Type plate",
     deValue({ idn: "S-0-1300.0.4", label: "Device", readonly: true }),
     deValue({ idn: "S-0-1300.0.11", label: "Order number", readonly: true }),
     deValue({ idn: "S-0-1300.0.12", label: "Serial number", readonly: true }),
     deValue({ idn: "S-0-0030", label: "Firmware", readonly: true }),
-    deValue({ idn: "S-0-0141", label: "Motor", readonly: true }),
     deValue({ idn: "P-0-0190", label: "Operating hours", readonly: true }));
 
-  // the connectors of a ctrlX DRIVE (manual Fig. 125) as a table: connector | function | values | open
-  const conns = el("table", "de-conn");
-  const head = el("tr");
-  for (const h of ["Connector", "Function", "Values", ""]) head.appendChild(el("th", "", h));
-  const thead = el("thead");
-  thead.appendChild(head);
-  const tbody = el("tbody");
-  conns.append(thead, tbody);
-  const valueCell = (items) => {
-    const td = el("td");
-    for (const it of items) {
-      const span = el("span", "de-kv");
-      span.append(el("span", "k", it.label + " "));
-      if (it.text !== undefined) {
-        span.append(el("output", "de-out", it.text));
-        span.title = it.label + " (from DRIVE Connect)";
-      } else {
-        deUse(it.idn, it.live);
-        const o = el("output", "de-out" + (it.live ? " live" : ""));
-        const u = el("span", "de-unit");
-        span.append(o, " ", u);
-        span.title = `${it.idn}${it.live ? " – updated live" : ""}`;
-        DE.controls.push({ update() {
-          const p = DE.vals[full(it.idn)];
-          if (!p) return;
-          o.textContent = it.fn ? it.fn() : p.error ? "not readable" : fieldValue(p);
-          u.textContent = it.fn ? "" : p.unit || "";
-        } });
-      }
-      td.appendChild(span);
-    }
-    return td;
-  };
-  const rows = [
-    ["XD01", "Mains connection", [{ idn: "S-0-1707.0.1", label: "DC bus (supply)", live: true }], ["Power supply", () => openPower()]],
-    ["XD02", "DC bus connection", [{ idn: "S-0-0380", label: "DC bus voltage", live: true }], ["Power supply", () => openPower()]],
-    ["XD03", "Motor", [{ idn: "S-0-0141", label: "Type" }, { idn: "S-0-0111", label: "Rated current" }, { idn: "S-0-0383", label: "Temperature", live: true }],
-      ["Current limitation", () => openLimits("current")]],
-    ["XG20", "Motor encoder", [{ idn: "S-0-0051", label: "Position", live: true }, { idn: "S-0-0040", label: "Velocity", live: true }],
-      ["Measuring systems", () => openMeasuring()]],
-    ["XF21/22", "Master communication (EtherCAT)", [
-      { idn: "S-0-0014", label: "State", live: true, fn: () => { const w = deWord("S-0-0014"); return w === null ? "–" : ECAT_STATE[w & 7] || "code " + (w & 7); } },
-      { label: "EtherCAT address", text: ax.ethercat || "-" }, { label: "EoE IP", text: ax.ip || "-" }],
-      ["Master communication", () => openMasterComm()]],
-    ["XG31", "Local I/Os", [], ["Local I/Os", () => openLink("folder:Local I/Os")]],
-  ];
-  for (const [id, fn, items, [linkText, open]] of rows) {
-    const tr = el("tr");
-    const tdOpen = el("td");
-    const b = el("button", "linkbtn", linkText + " ›");
-    b.title = `Open ${linkText}`;
-    b.onclick = open;
-    tdOpen.appendChild(b);
-    tr.append(el("td", "mono", id), el("td", "", fn), valueCell(items), tdOpen);
-    tbody.appendChild(tr);
-  }
-  const connGroup = gb("Connectors", { wide: true }, conns);
-
-  const thermal = gb("Temperatures and loads",
-    deMeter({ idn: "S-0-0383", label: "Motor temperature", max: "S-0-0204", low: "S-0-0201", high: "S-0-0204",
-      hint: "Yellow from the warning threshold (S-0-0201), red at the shutdown threshold (S-0-0204)" }),
-    deMeter({ idn: "P-0-0446", label: "Motor thermal load", low: "P-0-0468", high: 100, hint: "Yellow from the prewarning threshold (P-0-0468)" }),
-    deValue({ idn: "S-0-0384", label: "Heat sink temperature", live: true }),
-    deMeter({ idn: "P-0-0141", label: "Drive thermal load", low: "P-0-0441", high: 100, hint: "Yellow from the load warning threshold (P-0-0441, E2061)" }));
-
   const dc = gb("DRIVE Connect", { note: "How DRIVE Connect reaches this drive." },
-    deText("Hardware", ax.hardware || "-", "From DRIVE Connect"),
-    deText("Firmware", ax.firmware || "-", "From DRIVE Connect"),
+    deText("Hardware", ax0.hardware || "-", "From DRIVE Connect"),
+    deText("Firmware", ax0.firmware || "-", "From DRIVE Connect"),
     deText("Interface", drv.interface || "-", "Interface DRIVE Connect reaches the drive on"),
     deText("Protocol", drv.commProtocol || drv.driver || "-", "From DRIVE Connect"),
-    deText("MAC", ax.mac || "-", "From DRIVE Connect"));
-  return deGrid(connGroup, plate, dc, thermal);   // connectors full width on top, then pairs
+    deText("MAC", ax0.mac || "-", "From DRIVE Connect"));
+
+  const supply = gb("Power supply", { link: ["Power supply", () => openPower(), "Mains, DC bus, braking resistor, power and energy"] },
+    deStatus({ idn: PS_WORD, bit: 16, label: "Mains", on: "Meets the connection conditions", off: "Not OK" }),
+    deStatus({ idn: PS_WORD, bit: 64, label: "DC bus", on: "Charging or charged", off: "Not charged" }),
+    deStatus({ idn: PS_WORD, bit: 16384, label: "Ready for enabling", on: "Yes", off: "No" }),
+    deValue({ idn: "S-0-1707.0.1", label: "DC bus voltage (supply)", live: true }),
+    deMeter({ idn: "S-0-1710.0.2", label: "Supply thermal load", low: "S-0-1710.0.4", high: 100, hint: "Yellow from the warning threshold (S-0-1710.0.4)" }),
+    deMeter({ idn: "P-0-0844", label: "Braking resistor load", max: "P-0-0467", low: "P-0-0469", high: "P-0-0467",
+      hint: "Yellow from the prewarning threshold (P-0-0469), red at the maximum load (P-0-0467)" }),
+    deValue({ idn: "S-0-0384", label: "Heat sink temperature", live: true }));
+
+  // the axes of this drive: state and diagnosis from the status polls, motor read once
+  const at = el("table", "de-conn");
+  at.id = "ov-axes";
+  const ah = el("tr");
+  for (const h of ["Axis", "State", "Diagnosis", "Motor", "EtherCAT", ""]) ah.appendChild(el("th", "", h));
+  const athead = el("thead");
+  athead.appendChild(ah);
+  const atb = el("tbody");
+  at.append(athead, atb);
+  for (const ax of drv.axes) {
+    const k = key(drv.id, ax.id);
+    const tr = el("tr");
+    tr.dataset.ax = k;
+    const st = el("td"), dg = el("td"), mot = el("td", "", "…");
+    const tdL = el("td");
+    tdL.appendChild(ovLink("Axis overview", ovAxis(drv, ax, () => openOverview()), `Open the overview of ${ax.name}`));
+    tr.append(el("td", "", `${ax.name} (${ax.id.replace("subdevice-", "#")})`), st, dg, mot, el("td", "mono", ax.ethercat || "-"), tdL);
+    atb.appendChild(tr);
+    DE.controls.push({ update() {
+      const s = S.status[k] || {};
+      st.textContent = s.state || "–";
+      const d = s.diagnosis || {};
+      dg.textContent = `${d.number || ""} ${d.text || ""}`.trim() || "–";
+      dg.className = s.error ? "bad" : "";
+    } });
+    api("GET", axisUrl(drv.id, ax.id) + "/params?idns=S-0-0141").then((ps) => {
+      mot.textContent = ps[0] && !ps[0].error ? String(ps[0].value || "–") : "not readable";
+    }).catch(() => { mot.textContent = "not readable"; });
+  }
+  const axes = gb("Axes", { wide: true, note: "State and diagnosis are updated every few seconds. Motor, encoder, limits, control loops and communication are on each axis's overview." }, at);
+
+  // connectors of the device; the per-axis ones open that axis's page
+  const ct = el("table", "de-conn");
+  const ch = el("tr");
+  for (const h of ["Connector", "Function", "Open"]) ch.appendChild(el("th", "", h));
+  const cthead = el("thead");
+  cthead.appendChild(ch);
+  const ctb = el("tbody");
+  ct.append(cthead, ctb);
+  const perAxis = (text, page) => drv.axes.map((ax) => ovLink(drv.axes.length > 1 ? `${ax.name}: ${text}` : text, ovAxis(drv, ax, page)));
+  for (const [id, fn, links] of [
+    ["XD01", "Mains connection", [ovLink("Power supply", () => openPower())]],
+    ["XD02", "DC bus connection", [ovLink("Power supply", () => openPower())]],
+    ["XD03", "Motor", perAxis("Current limitation", () => openLimits("current"))],
+    ["XG20/21", "Motor encoder", perAxis("Measuring systems", () => openMeasuring())],
+    ["XF21/22", "Master communication (EtherCAT)", perAxis("Master communication", () => openMasterComm())],
+    ["XG31", "Local I/Os", [ovLink("Local I/Os", () => openLink("folder:Local I/Os"))]],
+  ]) {
+    const tr = el("tr");
+    const td = el("td", "ov-links");
+    td.append(...links);
+    tr.append(el("td", "mono", id), el("td", "", fn), td);
+    ctb.appendChild(tr);
+  }
+  const conns = gb("Connectors", ct);
+  body.appendChild(deGrid(axes, plate, supply, conns, dc));
+  deFinish(body, "Drive " + label);
 }
 
-function axisTab() {
+// the axis: one summary box per page, each with its link
+function openOverview() {
+  if (!S.sel) return;
+  if (S.drivePage) {                         // came from the drive page: show the axis again
+    S.drivePage = null;
+    const drv = currentDrive(), ax = currentAxis();
+    if (drv && ax) selectAxis(drv, ax, document.querySelector(`[data-axis="${CSS.escape(key(drv.id, ax.id))}"]`), true);
+  }
+  const drv = currentDrive() || {};
+  const ax = currentAxis() || {};
   const st = () => S.status[key(S.sel.drive, S.sel.sub)] || {};
-  const state = gb("State",
+  const body = dePage("overview", "Overview", "The main values of every page of this axis; each box links to its page. What the device has once is on the drive's overview.");
+
+  const diag = deOut({ label: "Diagnosis", idns: ["P-0-0115"], live: true, hint: "Current diagnosis (S-0-0095)",
+    fn: () => { const d = (st().diagnosis || {}); return [`${d.number || ""} ${d.text || ""}`.trim() || "–", st().error ? "bad" : ""]; } });
+  diag.dataset.idn = "S-0-0095.0.0";         // right-click: the diagnosis text itself
+  const state = gb("State", { link: ["Diagnostics", () => openDiagnostics(), "Status bits, error memory"] },
     deOut({ label: "Axis state", idns: ["P-0-0115"], live: true, hint: "Bits 15/14 of P-0-0115",
       fn: () => { const r = ready("P-0-0115"); return [READY[r], "st-" + READY_SHORT[r]]; } }),
     deStatus({ idn: "P-0-0115", bit: 8192, label: "Error", on: "Error present (class 1)", off: "No error", alarm: true }),
     deStatus({ idn: "P-0-0115", bit: 4, label: "Warning", on: "Warning present (class 2)", off: "No warning", warn: true }),
     deStatus({ idn: "P-0-0115", bit: 16, label: "Drive Halt", on: "Active, axis at standstill", off: "Not active" }),
-    deOut({ label: "Diagnosis", idns: ["P-0-0115"], live: true, hint: "Current diagnosis (S-0-0095)",
-      fn: () => { const d = (st().diagnosis || {}); return [`${d.number || ""} ${d.text || ""}`.trim() || "–", st().error ? "bad" : ""]; } }),
+    diag,
     deOut({ label: "Drive mode", idns: ["S-0-0424"], live: true, hint: "S-0-0424: 0 OM, 1 CM, 2 PM",
-      fn: () => MODE_TEXT[parseInt(val("S-0-0424"), 10)] || val("S-0-0424") }),
-    deStatus({ idn: "S-0-0403", bit: 1, label: "Position", on: "Homed (absolute reference)", off: "Relative (not homed)", hint: "Reference encoder" }));
+      fn: () => MODE_TEXT[parseInt(val("S-0-0424"), 10)] || val("S-0-0424") }));
 
   const act = gb("Actual values",
     deValue({ idn: "S-0-0051", label: "Position", live: true }),
@@ -149,23 +180,62 @@ function axisTab() {
     deValue({ idn: "P-0-0440", label: "Output current", live: true }),
     deValue({ idn: "S-0-0380", label: "DC bus voltage", live: true }));
 
-  const op = gb("Operation",
-    deValue({ idn: "S-0-0032", label: "Primary operation mode", readonly: true }),
-    deValue({ idn: "S-0-0142", label: "Application type", readonly: true }));
+  const motor = gb("Motor and encoder", { link: ["Measuring systems", () => openMeasuring(), "Encoders: type, evaluation, gearbox, homed state"] },
+    deValue({ idn: "S-0-0141", label: "Motor", readonly: true }),
+    deValue({ idn: "S-0-1300.20.4", label: "Motor in the encoder memory", readonly: true }),
+    deOut({ label: "Motor encoder", idns: ["P-0-0077", "S-0-0602.10.1", "S-0-0602.2.1"], fn: encoderResult,
+      hint: "Interface (P-0-0077) and encoder type on it; set in Commissioning, step 1" }),
+    deStatus({ idn: "S-0-0403", bit: 1, label: "Position", on: "Homed (absolute reference)", off: "Relative (not homed)", hint: "Reference encoder", live: false }));
 
-  const lim = gb("Limits", { link: ["Limits", () => openLimits("motion"), "Open the motion limit values"] },
+  const lim = gb("Motion limits", { link: ["Limits", () => openLimits("motion"), "Motion limit values"] },
     deStatus({ idn: "S-0-0055", bit: 16, label: "Position limits", on: "Monitored", off: "Not monitored", live: false }),
     deValue({ idn: "S-0-0049", label: "Positive position limit", readonly: true }),
     deValue({ idn: "S-0-0050", label: "Negative position limit", readonly: true }),
     deValue({ idn: "S-0-0091", label: "Max. velocity", prefix: "±", readonly: true }),
     deValue({ idn: "S-0-0092", label: "Torque/force limit", prefix: "±", readonly: true }));
 
-  const sc = gb("Scaling", { link: ["Scaling", () => openScaling(), "Open the scaling dialog"] },
+  const LIMBY = [[256, "drive temperature model"], [512, "motor temperature model"], [2, "motor overload"], [1024, "velocity (field weakening)"]];
+  const cur = gb("Current limitation", { link: ["Current limitation", () => openLimits("current"), "Motor and drive currents, temperatures, what limits the current"] },
+    deValue({ idn: "S-0-0109", label: "Motor peak current", readonly: true }),
+    deValue({ idn: "S-0-0110", label: "Drive peak current", readonly: true }),
+    deValue({ idn: "P-0-4046", label: "Effective peak current", live: true }),
+    deOut({ label: "Limited by", idns: ["P-0-0445"], live: true, hint: "P-0-0445 bits 8, 9, 1, 10",
+      fn: () => { const by = LIMBY.filter(([b]) => deBit("P-0-0445", b)).map(([, t]) => t); return by.length ? [by.join(", "), "warn"] : ["Nothing", "good"]; } }));
+
+  const temp = gb("Temperatures and loads", { link: ["Current limitation", () => openLimits("current"), "Thresholds and the current limitation they cause"] },
+    deMeter({ idn: "S-0-0383", label: "Motor temperature", max: "S-0-0204", low: "S-0-0201", high: "S-0-0204",
+      hint: "Yellow from the warning threshold (S-0-0201), red at the shutdown threshold (S-0-0204)" }),
+    deMeter({ idn: "P-0-0446", label: "Motor thermal load", low: "P-0-0468", high: 100, hint: "Yellow from the prewarning threshold (P-0-0468)" }),
+    deMeter({ idn: "P-0-0141", label: "Drive thermal load", low: "P-0-0441", high: 100, hint: "Yellow from the load warning threshold (P-0-0441, E2061)" }));
+
+  const loops = gb("Control loops", { link: ["Drive control loops", () => openLoops(), "Velocity and position loop, filters, feedforward"] },
+    deValue({ idn: "S-0-0100", label: "Velocity loop Kp", readonly: true }),
+    deValue({ idn: "S-0-0101", label: "Velocity loop Tn", readonly: true }),
+    deValue({ idn: "S-0-0104", label: "Position loop Kv", readonly: true }),
+    deMeter({ idn: "S-0-0189", label: "Following error", max: "S-0-0159", high: "S-0-0159", abs: true, hint: "Red at the monitoring window (S-0-0159)" }));
+
+  const sc = gb("Scaling", { link: ["Scaling", () => openScaling(), "Units, gear, feed constant, polarity"] },
     deOut({ label: "Position", idns: ["S-0-0076"], fn: () => scaling(deWord("S-0-0076"), "position") }),
     deOut({ label: "Velocity", idns: ["S-0-0044"], fn: () => scaling(deWord("S-0-0044"), "velocity") }),
     deValue({ idn: "S-0-0103", label: "Modulo value", readonly: true }),
     deValue({ idn: "S-0-0123", label: "Feed constant", readonly: true }));
-  return deGrid(state, act, lim, sc, op);
+
+  const comm = gb("Master communication", { link: ["Master communication", () => openMasterComm(), "EtherCAT state, timing, control and status word, process data"] },
+    deOut({ label: "EtherCAT state", idns: ["S-0-0014"], live: true, hint: "Bits 2-0 of S-0-0014",
+      fn: () => { const w = deWord("S-0-0014"); const s = w & 7; return [ECAT_STATE[s] || "code " + s, s === 4 ? "good" : "warn"]; } }),
+    deText("EtherCAT address", ax.ethercat || "-", "From DRIVE Connect"),
+    deValue({ idn: "S-0-0134", label: "Control word", live: true }),
+    deValue({ idn: "S-0-0135", label: "Status word", live: true }),
+    deValue({ idn: "S-0-0032", label: "Primary operation mode", readonly: true }));
+
+  const tools = gb("Tools",
+    tRow("Commissioning", ovLink("Commissioning", () => openCommissioning(), "The essential parameters, on one page or step by step")),
+    tRow("Parameter backup", ovLink("Parameter backup", () => openBackup(), "Save the parameters to a file on the controller or load one")),
+    tRow("Oscilloscope", ovLink("Oscilloscope window", () => openScopeWindow(), "The drives' oscilloscopes in their own window")),
+    tRow("Drive", ovLink(drv.deviceType || "Drive overview", () => openDriveOverview(S.sel.drive), "Type plate, connectors, supply and the other axes of this drive")));
+
+  body.appendChild(deGrid(state, act, motor, cur, lim, temp, loops, sc, comm, tools));
+  deFinish(body, "Overview " + S.sel.label);
 }
 
 // --- limits ------------------------------------------------------------------------------------------------

@@ -25,7 +25,7 @@
             "id": "drive-engineering-main",
             "title": "Drives",
             "link": "/drive-engineering/?token=${bearertoken}",
-            "target": "embedded",
+            "target": "_blank",
             "items": []
           },
           {
@@ -45,7 +45,7 @@
         "description": "Drive engineering in the browser via the DRIVE Connect app",
         "icon": "bosch-ic-automation",
         "link": "/drive-engineering/?token=${bearertoken}",
-        "target": "embedded"
+        "target": "_blank"
       }
     ]
   },

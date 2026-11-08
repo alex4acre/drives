@@ -348,3 +348,7 @@ body.scope-window .layout { grid-template-columns: 1fr; }
 .watch-val .de-box, .watch-val .de-out { width: 100%; min-width: 0; box-sizing: border-box; }
 .watch-unit { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .ctx-sep { height: 1px; background: var(--line); margin: 4px 0; }
+.nav-back { margin-right: 4px; }
+.nav-back:disabled { opacity: .35; }
+.ov-links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+body.scope-window .nav-back { display: none; }
