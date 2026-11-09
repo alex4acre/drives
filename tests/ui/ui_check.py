@@ -886,6 +886,9 @@ try:
     b.check(b.js(f"const td = document.querySelector('tr[data-axis=\"{XMDAX1}\"]').children[2]; return td.classList.contains('ser-row-prog')"
                  " && td.textContent.includes('Restore: done') && td.textContent.includes('uiset_XMD-7260207098639_subdevice-0.par') && td.textContent.includes('refused')"),
             "restore result (state, file, refused parameters) next to the axis name")
+    b.check(b.js(f"const d = document.querySelector('tr[data-axis=\"{XMDAX1}\"] details.ser-row-more'); return !!d && !d.hidden && !d.open"
+                 " && [...d.querySelectorAll('li')].some(li => li.textContent.startsWith('P-0-0004.0.0: 700A'))"),
+            "a Details link lists the refused parameters")
     # 0.10 Files box at the bottom: drop area, list with icons, WebDAV upload / download / delete (fake share)
     b.check(b.js("const f = $('ser-files'); return !!f && f === [...document.querySelectorAll('#page-body fieldset')].pop() && !!f.querySelector('.ser-drop')"),
             "Files box is the last box, with a drop area")

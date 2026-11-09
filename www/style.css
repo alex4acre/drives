@@ -397,6 +397,8 @@ input.ser-file { max-width: 260px; }
 .ser-row-prog-detail { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .ser-row-prog-detail.k-error { color: var(--err); }
 .ser-row-prog-detail.k-warning { color: var(--warn); }
+.ser-row-more summary { font-size: 12px; color: var(--accent); cursor: pointer; width: max-content; }
+.ser-row-more ul { margin: 4px 0 0; padding-left: 16px; font-size: 12px; max-height: 160px; overflow: auto; overflow-wrap: anywhere; }
 .ser-row-prog progress { width: 70px; vertical-align: middle; margin-right: 6px; }
 .ser-row-prog.idle progress { visibility: hidden; }
 .ser-row-prog-text { font-size: 12px; }

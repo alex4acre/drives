@@ -221,6 +221,8 @@ function serJobItem(drive, sub) {
   if (!j || !j.items) return null;
   const it = j.items.find((x) => x.drive === drive && (sub === null ? !x.sub : x.sub === sub));
   return it ? { state: it.state, progress: it.progress || 0, text: it.error || it.warning || it.info || "", warn: !!it.warning, file: it.file || "",
+    more: [it.error, it.warning, it.info && it.info !== it.warning ? it.info : "", it.before || it.after ? `Firmware ${it.before || "?"} → ${it.after || "?"}` : "",
+      ...(it.refused || []).map((x) => `${x.idn}: ${x.code} ${x.text}`)].filter(Boolean),
     what: { backup: "Backup", restore: "Restore", firmware: "Firmware", restart: "Restart" }[j.action] || j.action } : null;
 }
 
@@ -228,7 +230,8 @@ function serJobItem(drive, sub) {
 function serParjobItem(k) {
   const j = SER.axisJobs[k];
   return j && j.state && j.state !== "idle" ? { state: j.state, progress: j.state === "done" ? 100 : j.progress || 0,
-    text: j.error || j.warning || (j.state === "done" ? `${j.count || ""} parameters`.trim() : j.info || ""), warn: !!j.warning, file: j.file || "", what: "Backup" } : null;
+    text: j.error || j.warning || (j.state === "done" ? `${j.count || ""} parameters`.trim() : j.info || ""), warn: !!j.warning, file: j.file || "", what: "Backup",
+    more: [j.error, j.warning, ...(j.missing || []).map((i) => `${i}: not in DRIVE Connect's Backup export`)].filter(Boolean) } : null;
 }
 
 function serProgressCell(get) {
@@ -238,20 +241,33 @@ function serProgressCell(get) {
   const txt = el("span", "ser-row-prog-text");
   const detail = el("div", "ser-row-prog-detail");
   const line = el("div", "ser-row-prog-line");
+  // the short line, plus a "Details" link (native <details>) when there is more: the whole error, the refused
+  // parameters, firmware before -> after (user 0.10)
+  const more = el("details", "ser-row-more");
+  const sum = el("summary", "", "Details");
+  sum.title = "Everything DRIVE Connect and the drive reported for this row";
+  const list = el("ul");
+  more.append(sum, list);
   line.append(bar, txt);
-  td.append(line, detail);
+  td.append(line, detail, more);
+  let shown = "";
   return { td, update() {
     const it = get();
     td.classList.toggle("idle", !it);
-    if (!it) { txt.textContent = ""; detail.textContent = ""; td.title = ""; return; }
+    if (!it) { txt.textContent = ""; detail.textContent = ""; td.title = ""; more.hidden = true; return; }
+    const lines = it.more || [];
+    const key = lines.join("\n");
+    if (key !== shown) { list.replaceChildren(...lines.map((t) => el("li", "", t))); shown = key; }
+    more.hidden = !lines.length;
     bar.value = it.progress;
     const label = { waiting: "waiting", running: `${it.progress} %`, done: "done", failed: "failed", skipped: "skipped", downloaded: "restart needed" }[it.state] || it.state;
     txt.textContent = `${it.what}: ${label}`;
     const cls = it.state === "failed" ? " k-error" : it.warn || it.state === "downloaded" ? " k-warning" : it.state === "done" ? " k-ok" : "";
     txt.className = "ser-row-prog-text" + cls;
-    detail.textContent = [it.file, it.text].filter(Boolean).join(" – ");
+    const short = it.state === "failed" ? "failed: see Details" : it.warn ? `${(it.refused || it.more.filter((m) => /^[SP]-\d-/.test(m))).length || ""} refused: see Details`.trim() : it.text;
+    detail.textContent = [it.file, lines.length > 1 || (it.text || "").length > 60 ? short : it.text].filter(Boolean).join(" – ");
     detail.className = "ser-row-prog-detail" + (it.state === "failed" ? " k-error" : it.warn ? " k-warning" : "");
-    td.title = detail.textContent;
+    td.title = "";
   } };
 }
 
