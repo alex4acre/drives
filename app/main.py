@@ -78,7 +78,7 @@ def main():
     if dl.provider is not None:
         from app.framework.provider import NodeRegistry
         from app.provider import register
-        registry = NodeRegistry(dl.provider, app.NAME, log=rt.log)
+        registry = NodeRegistry(dl.provider, app.DL_ROOT, log=rt.log)
         register(registry, core)
         rt.at_stop(registry.clear)
     core.start()

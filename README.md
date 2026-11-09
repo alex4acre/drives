@@ -20,7 +20,7 @@ as text, the dataState of commands, the S-0-0424 bits (CM/PM/OM), the error a re
 A ctrlX CORE app (snap, core24, Python 3.12 in the snap), made from ctrlx-baseline (version in `.baseline`).
 
 - **Web UI / REST:** `https://<ctrlx>/drives` (sidebar entry "Drives"); REST under `/drives/api/v1`, protected by the ctrlX proxy (bearer token).
-- **Data Layer:** `drives/state` (JSON string). Drive data stays in DRIVE Connect's `devices/drives/...`.
+- **Data Layer:** `drivesapp/state` (JSON string; not `drives/`, which the DRIVE Connect manual names as its own root). Drive data stays in DRIVE Connect's `devices/drives/...`.
 - **Configuration:** refresh rates (`status_ms`, `values_ms`) in `drives/config.json` in the app data of the active configuration (Settings → Manage app data); saved with ctrlX configurations and backups.
 
 ## Layout

@@ -25,7 +25,7 @@ from app.framework.bus import BusError  # noqa: E402
 from app.framework.provider import NodeRegistry  # noqa: E402
 from app.provider import register  # noqa: E402
 
-R = app.NAME
+R = app.DL_ROOT
 failures = []
 
 
