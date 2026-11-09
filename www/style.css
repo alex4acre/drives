@@ -387,11 +387,10 @@ button.jog.on { background: var(--accent); color: var(--accent-text, #fff); bord
 .ser-progress progress { width: 120px; }
 .ser-progress tr.st-skipped td { color: var(--muted); }
 input.ser-file { max-width: 260px; }
-.ser-drives:not(.ser-per-axis) .ser-col-backup { display: none; }
 .ser-drives td.ser-axis-check { padding-left: 24px; }                 /* indented like the axis name (user) */
 .ser-row-backup { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .ser-row-backup select.ser-kind { width: 90px; }
-.ser-row-backup > button { width: 90px; }
+.ser-row-backup > button { width: 90px; height: 24px; padding: 0 8px; }          /* as tall as the drop-downs (user 0.11) */
 .ser-row-prog { min-width: 200px; max-width: 340px; }
 .ser-row-prog-line { white-space: nowrap; }
 .ser-row-prog-detail { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
@@ -436,3 +435,9 @@ dialog.ser-dialog::backdrop { background: rgba(0, 0, 0, .35); }
 .ser-dlg-list { overflow: auto; min-height: 120px; }
 .ser-dlg-list table { width: 100%; }
 .ser-dialog progress { width: 260px; }
+
+/* parameter compare (0.11): rows that differ from the reference are marked in every list */
+tr.cmp-diff > td { background: var(--warn-bg, #fff4e0); }
+tr.cmp-diff > td.cmp-ref { font-weight: 600; color: var(--warn, #b25e00); }
+td.cmp-ref { overflow-wrap: anywhere; }
+.de-cmp-diffs td.mono { overflow-wrap: anywhere; }

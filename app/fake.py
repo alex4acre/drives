@@ -345,7 +345,7 @@ class FakeAxis:
 
     def refresh(self):
         """Status parameters and moving actual values from the simulated state."""
-        word = STATE_WORD[self.state] | (1 << 13 if self.error else 0) | (1 << 11 if getattr(self, "setup", False) else 0)
+        word = STATE_WORD[self.state] | (1 << 13 if self.error else 0) | (1 << 11 if getattr(self, "setup", False) and self.state == "AF" else 0)   # X3: bit 11 only with enable
         self.params[d.AXIS_STATUS]["data"] = binary(word)
         self.params["S-0-0135.0.0"]["data"] = binary(word & 0xE000)
         self.params[d.STM_STATUS]["data"] = str(MODE_VALUE[self.mode])
@@ -795,10 +795,12 @@ class FakeBus(fakebus.FakeBus):
         if d.parse_int(ax.params["P-0-1567.0.0"]["data"]):        # the last load is still in error (X3 2026-11-08)
             return (f"error sending /tmp/import_subdev_{t['id']}.par to 172.31.254.1 after {len(text.encode())} bytes: "
                     "sending block 131: code=0, error: 94: Parameter device error")
+        if ax.mode == "OM":                                        # the drive takes a file in PM/CM only (X3 2026-11-08)
+            return (f"error sending /tmp/import_subdev_{t['id']}.par to 172.31.254.1 after {len(text.encode())} bytes: "
+                    "sending block 131: code=0, error: 94: Parameter device error")
         if parfile.empty_units(text):
             return (f"error sending /tmp/import_subdev_{t['id']}.par to 172.31.254.2 after 52224 bytes: sending block "
                     "102: code=0, error: 93: Parameter file error")
-        ax.mode = "CM"                            # as the XCS2 at .22 after the load (it stays there)
         idns = {r.split("\n")[0] for r in text.split("\n|\n")[1:]}
         bad = [f"0:{i}: ERROR {e}" for i, e in self.import_refuse.items() if i in idns]
         if bad:

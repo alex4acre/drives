@@ -91,6 +91,9 @@ class RequestHandler(ApiHandler):
         ("POST", AXIS + r"/autotune", "post_autotune"),
         ("DELETE", AXIS + r"/autotune", "delete_autotune"),
         ("POST", AXIS + r"/autotune/undo", "post_autotune_undo"),
+        ("GET", AXIS + r"/compare", "get_compare"),
+        ("POST", AXIS + r"/compare", "post_compare"),
+        ("DELETE", AXIS + r"/compare", "delete_compare"),
         ("GET", r"/serial", "get_serial"),
         ("GET", r"/parsets", "get_parsets"),
         ("POST", r"/serial/backup", "post_serial_backup"),
@@ -216,6 +219,15 @@ class RequestHandler(ApiHandler):
 
     def get_parjob(self, drv, sub):
         self.send_json(200, core.parjob(drv, sub))
+
+    def get_compare(self, drv, sub):
+        self.send_json(200, core.compare.get(drv, sub))
+
+    def post_compare(self, drv, sub):
+        self.send_json(202, core.compare.start(self.token(), drv, sub, self.read_json()))
+
+    def delete_compare(self, drv, sub):
+        self.send_json(200, core.compare.clear(drv, sub))
 
     def get_setup(self, drv, sub):
         self.send_json(200, core.setup.state(self.token(), drv, sub))

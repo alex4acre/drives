@@ -17,7 +17,15 @@ DIAG_NUMBER = "S-0-0390.0.0"      # Diagnostic message: Manufacturer status regi
 AXIS_STATUS = "P-0-0115.0.0"      # Axis state machine: Status word, axis
 STM_STATUS = "S-0-0424.0.0"       # Subdevice STM: Status, parameterization mode
 CLEAR_ERROR = "S-0-0099.0.0"      # Class 1 diagnostics: C0500 Reset command
-STATUS_IDNS = (DIAG_TEXT, AXIS_STATUS, STM_STATUS)
+SETUP_CMD = "P-0-4085.0.0"        # Easy Startup: C4700 Command activate mode
+STATUS_IDNS = (DIAG_TEXT, AXIS_STATUS, STM_STATUS, SETUP_CMD)
+
+
+def setup_active(value, data_state) -> bool:
+    """Setup mode is on while C4700 runs: value 0b11 and the command busy/done, not in error. Measured on the X3 .22
+    (2026-11-08): with setup mode on from DRIVE Engineering, P-0-4085 = 0b11 with dataState 7 and P-0-0115 bit 11
+    OFF (bit 11 only came on with drive enable), so bit 11 is not the acknowledgment on an XCS2 over DRIVE Connect."""
+    return (parse_int(value) or 0) & 3 == 3 and command_status(data_state) in ("busy", "done")
 
 # Mode switching commands (manual 5.2, Fig. 38)
 MODE_COMMANDS = {"CM": "S-0-0420.0.0", "PM": "P-0-0504.0.0", "OM": "S-0-0422.0.0"}

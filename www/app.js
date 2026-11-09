@@ -20,6 +20,7 @@ const S = {
   lastView: null,              // view to go back to when the search is emptied
   rows: {},                    // idn -> { tr, param }
   gen: 0,                      // increases with each new view; older loads stop
+  cmp: {},                     // "drive/sub" -> last compare job (app/compare.py): reference column in the lists
 };
 
 const key = (drive, sub) => drive + "/" + sub;
@@ -181,6 +182,7 @@ async function fillAxis(drv, ax, ul) {
     ["Setup mode", "Move the axis from this page without the control (easy startup): drive enable, jog, steps", () => openDialog("setup")],
     ["Autotune", "Automatic control loop setting (C1800) with the values before and after, and Undo", () => openDialog("autotune")],
     ["Parameter backup", "Save the parameters to a file on the controller (all, backup, modified) or load a file", () => openDialog("backup")],
+    ["Compare", "Compare this axis with a parameter file or another axis: only the differences, and a Compared column in the parameter lists", () => openDialog("compare")],
   ]) {
     const n = node(label, { depth: 2, leaf: true, title, onclick: (_, row) => { selectAxis(drv, ax, row.closest("li").parentElement.previousElementSibling, true); markSelected(row); open(); } });
     n.firstChild.dataset.page = label.toLowerCase();
@@ -248,6 +250,7 @@ function selectAxis(drv, ax, row, keepPage) {
     banner("");
     $("search").value = "";
     showStatus(S.status[key(drv.id, ax.id)]);
+    cmpLoad(drv.id, ax.id);                 // a comparison made earlier: the lists show it
     pollStatus();
     pollReadAll();
   }
@@ -587,6 +590,10 @@ function showView(view) {
   view.page = Math.min(view.page || 0, pages - 1);
   const shown = view.idns.slice(view.page * PAGE, (view.page + 1) * PAGE);
   $("view-title").textContent = view.title;
+  const cmp = S.sel ? cmpOf(S.sel.drive, S.sel.sub) : null;
+  S.cmpShown = cmp ? { values: cmp.values || {}, diff: new Set(cmp.diffs.map((x) => x.idn)), ref: cmp.ref } : null;
+  $("th-cmp").hidden = !S.cmpShown;
+  if (S.cmpShown) $("th-cmp").title = `The value in ${cmp.ref} (compared ${fmtTime(cmp.finished)}); differing rows are marked`;
   $("pager").hidden = pages <= 1;
   $("page-info").textContent =
     `${view.page * PAGE + 1}–${view.page * PAGE + shown.length} of ${view.idns.length}`;
@@ -598,7 +605,7 @@ function showView(view) {
   if (!shown.length) {
     const tr = el("tr");
     const td = el("td", "hint", view.kind === "search" ? "Nothing found on this axis." : "No parameters.");
-    td.colSpan = 7;
+    td.colSpan = S.cmpShown ? 8 : 7;
     tr.appendChild(td);
     body.appendChild(tr);
     return;
@@ -707,7 +714,19 @@ function fillRow(idn, p, loading) {
   const tdMax = el("td", "num", p.max ?? "");
   tdMax.title = "Largest value the drive accepts";
   const tdLock = el("td", "lock");
-  tr.append(tdIdn, tdName, tdVal, tdUnit, tdMin, tdMax, tdLock);
+  const c = S.cmpShown;
+  if (c) {
+    const ref = c.values[idn];
+    const tdCmp = el("td", "cmp-ref mono", ref === undefined ? "–" : ref);
+    tdCmp.title = ref === undefined ? `Not in ${c.ref} (only the backup list is compared)` : `${c.ref}: ${ref}`;
+    if (c.diff.has(idn)) {
+      tr.classList.add("cmp-diff");
+      tdCmp.title += " – differs from this axis";
+    }
+    tr.append(tdIdn, tdName, tdVal, tdCmp, tdUnit, tdMin, tdMax, tdLock);
+  } else {
+    tr.append(tdIdn, tdName, tdVal, tdUnit, tdMin, tdMax, tdLock);
+  }
   updateLock(idn);
 }
 
@@ -1025,7 +1044,7 @@ for (const [name, label] of [["openDrives", "Drives"], ["openDriveOverview", "th
   ["openLimits", "Limits"], ["openMasterComm", "Master communication"], ["openDiagnostics", "Diagnostics"],
   ["openMeasuring", "Measuring systems"], ["openLoops", "Drive control loops"], ["openPower", "Power supply"],
   ["openCommissioning", "Commissioning"], ["openBackup", "Parameter backup"], ["openScaling", "Scaling"],
-  ["openSetup", "Setup mode"], ["openAutotune", "Autotune"], ["openSafety", "Safety"]]) {
+  ["openSetup", "Setup mode"], ["openAutotune", "Autotune"], ["openSafety", "Safety"], ["openCompare", "Compare"]]) {
   const f = window[name];
   window[name] = function (...args) {
     navRecord(name, label, () => window[name](...args));

@@ -7,7 +7,9 @@ Facts from the reference book R911425449 Ed. 02 and the functions manual R911425
   P-0-4085  C4700 Easy Startup: activate mode. Started = setup mode on, cleared = off (the previous state and master
             communication come back). Starting it switches OFF master communication (the master's command values
             are ignored); in PM the drive goes to OM itself. Needs: no error, drive ready ("bb").
-  P-0-0115  bit 11 = setup mode active (the acknowledgment).
+  P-0-0115  bit 11 = setup mode active per the manual, BUT on the XCS2 over DRIVE Connect (X3 .22, 2026-11-08) it stays
+            off while setup mode is on (DRIVE Engineering's start: P-0-4085 0b11, dataState 7, bit 11 off; bit 11 came on
+            only with drive enable). Setup mode = C4700 running (drive.setup_active), as DRIVE Engineering shows it.
   P-0-0120  control word in setup mode: bits 12/11/9/8 internal operation mode (10x00 velocity, 10x01 torque,
             10x11 drive-controlled positioning; bit 12 is set by the drive), bit 13 Drive Halt (1 = inactive),
             bit 14 drive enable (1 -> 0 torque off at once), bit 15 Drive On (1 -> 0 best possible deceleration).
@@ -47,7 +49,6 @@ SAVE_MEMORY = "S-0-0264.0.0"     # C2200 backup working memory
 TUNE_CMD = "P-0-0162.0.0"        # C1800
 TUNE_CTRL = "P-0-0165.0.0"
 
-SETUP_BIT = 1 << 11              # P-0-0115
 
 CTRL_POSITIONING = 0x1300        # P-0-0120 bits 12/9/8: internal operation mode 11, drive-controlled positioning
 CTRL_RUN = 0x2000                # bit 13: Drive Halt inactive
@@ -71,6 +72,34 @@ def _number(text):
         return float(str(text).split()[0])
     except (ValueError, IndexError):
         return None
+
+
+def _too_short(vals, ctrl):
+    """C1806 "Travel range exceeded" before the drive says it: speeding up to P-0-0171 and slowing down again at
+    P-0-0170 needs v^2/a. X3 .22 2026-11-08: 1000 rpm at 10 rad/s^2 needs ~63000 deg, the travel was 360 deg -> C1806
+    after 2 s. Checked only for rotary units (rpm, rad/s^2, deg); None if it fits or the units are others."""
+    v, a = vals["P-0-0171.0.0"], vals["P-0-0170.0.0"]
+    if str(v.get("unit")).strip() != "rpm" or str(a.get("unit")).strip() not in ("rad/s²", "rad/s^2", "rad/s2"):
+        return None
+    if ctrl & (1 << 9):
+        t = vals["P-0-0169.0.0"]
+        travel, unit = _number(t.get("value")), t.get("unit")
+    else:
+        lo, hi = vals["P-0-0166.0.0"], vals["P-0-0167.0.0"]
+        travel, unit = (_number(hi.get("value")) or 0) - (_number(lo.get("value")) or 0), hi.get("unit")
+    if str(unit).strip() not in ("°", "deg") or not travel:
+        return None
+    vel = _number(v.get("value")) * 2 * math.pi / 60          # rad/s
+    acc = _number(a.get("value"))
+    need = vel * vel / acc * 180 / math.pi                    # deg: up to speed and down again
+    if need <= abs(travel):
+        return None
+    vmax = math.sqrt(acc * abs(travel) * math.pi / 180) * 60 / (2 * math.pi)
+    amin = vel * vel / (abs(travel) * math.pi / 180)
+    return (f"the travel ({abs(travel):g} deg) is too short for {_number(v.get('value')):g} rpm at {acc:g} rad/s² "
+            f"(needs {need:.0f} deg, the drive would stop with C1806 Travel range exceeded): lower the velocity "
+            f"P-0-0171 to at most {vmax:.0f} rpm, raise the acceleration P-0-0170 to at least {amin:.0f} rad/s², "
+            f"or allow more travel")
 
 
 class SetupTools:
@@ -128,10 +157,14 @@ class SetupTools:
             time.sleep(step_s)
 
     def _status(self, token, drive, sub):
-        st = self.core.status(token, drive, sub)
-        word = d.parse_int(st["raw"].get(d.AXIS_STATUS)) or 0
-        st["setup"] = bool(word & SETUP_BIT)
-        return st
+        return self.core.status(token, drive, sub)       # "setup" = C4700 running (drive.setup_active)
+
+    def _setup_on(self, token, drive, sub):
+        with self.core.bus.session(token):
+            raw = self.core.bus.read(self._path(drive, sub, ES_CMD))
+        if not isinstance(raw, dict):
+            return False
+        return d.setup_active(raw.get("data"), raw.get("dataState"))
 
     def _need_setup(self, st, enabled=False):
         if not st["setup"]:
@@ -171,9 +204,9 @@ class SetupTools:
             if d.command_status(self._read_state(token, drive, sub, ES_CMD)) == "error":
                 failed.append(True)
                 return True
-            return self._word(token, drive, sub, d.AXIS_STATUS) & SETUP_BIT
+            return self._setup_on(token, drive, sub)
         ok = self._wait(on, self.START_S, 0.2) and not failed
-        if not ok and not failed and self._word(token, drive, sub, d.AXIS_STATUS) & SETUP_BIT:
+        if not ok and not failed and self._setup_on(token, drive, sub):
             ok = True                                                   # it came on just now: never call that a timeout
         diag = d.diagnosis(self._read(token, drive, sub, d.DIAG_TEXT))
         if not ok:
@@ -194,7 +227,7 @@ class SetupTools:
             if st["state"] == "AF":
                 self.power(token, drive, sub, False)
         self._write(token, drive, sub, ES_CMD, d.CMD_CLEAR)
-        ok = self._wait(lambda: not self._word(token, drive, sub, d.AXIS_STATUS) & SETUP_BIT, self.START_S, 0.2)
+        ok = self._wait(lambda: not self._setup_on(token, drive, sub), self.START_S, 0.2)
         self._invalidate(drive, sub)
         return {"result": "off" if ok else "timeout", "diagnosis": d.diagnosis(self._read(token, drive, sub, d.DIAG_TEXT))}
 
@@ -218,7 +251,7 @@ class SetupTools:
 
     def refuse_in_setup(self, token, drive, sub, idn):
         """C2200 (save to drive memory) would store the setup mode settings: refused while setup mode is on."""
-        if d.normalize_idn(idn) == SAVE_MEMORY and self._word(token, drive, sub, d.AXIS_STATUS) & SETUP_BIT:
+        if d.normalize_idn(idn) == SAVE_MEMORY and self._setup_on(token, drive, sub):
             raise ValueError("not in setup mode: C2200 would store the setup settings in the drive (manual 8.5.3). "
                              "Exit setup mode first")
 
@@ -379,6 +412,10 @@ class SetupTools:
                 lo, hi = _number(vals["P-0-0166.0.0"].get("value")), _number(vals["P-0-0167.0.0"].get("value"))
                 if lo is None or hi is None or not lo < hi:
                     problems.append("the end positions P-0-0166 < P-0-0167 are not set")
+        if ctrl & 1 and not problems:
+            short = _too_short(vals, ctrl)
+            if short:
+                problems.append(short)
         if problems:
             raise ValueError("autotune can't start: " + ", ".join(problems))
         return {"control": ctrl, "moves": bool(ctrl & 1)}

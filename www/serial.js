@@ -4,7 +4,7 @@
 // 2026-11-08). The drives table is where everything is chosen:
 //   - each axis row: a parameter file (a single file, or a set and then which axis of the set) -> Restore
 //   - each drive row: a firmware file (or "Apply to all") -> Download, restart automatically or with Restart drives
-//   - backup: option buttons pick a Back up button per axis row, or check axes and back them up as one set
+//   - every axis row has its own Back up and Restore; the Back up / Restore boxes act on the CHECKED axes
 // Files box (bottom): upload (drop area) / download / delete .par, .fwa and .ibf over the ctrlX solutions WebDAV share
 // (/solutions/webdav/appdata/DRIVEConnect/<file>, user: ctrlX standard processes); the app only lists the folder.
 // REST: GET /serial, /parsets, /parfiles, /firmware-files; POST /serial/{backup,restore,firmware,restart};
@@ -13,7 +13,7 @@
 "use strict";
 
 const SER = { pick: new Set(), job: null, sets: {}, files: [], fw: [], timer: null, polls: 0,
-  backupMode: "axis", map: {}, fwmap: {}, axisJobs: {} };
+  parset: 0, map: {}, fwmap: {}, axisJobs: {} };
 const WEBDAV = "/solutions/webdav/appdata/DRIVEConnect/";
 const serKey = (d, s) => d + "/" + s;
 const serStamp = () => { const t = new Date(); const p = (n) => String(n).padStart(2, "0"); return `${t.getFullYear()}${p(t.getMonth() + 1)}${p(t.getDate())}-${p(t.getHours())}${p(t.getMinutes())}`; };
@@ -195,10 +195,40 @@ function serAxisBackup(drv, ax) {
     const running = j && j.state === "running";
     b.disabled = serBusy() || running;
     kindSel.disabled = b.disabled;
-    b.title = serBusy() ? "A serial job is running" : running ? "Backup of this axis is running" : "Saves this axis to its own file in DRIVE Connect's folder";
+    b.title = serBusy() ? "A serial job is running" : running ? "A backup or restore of this axis is running" : "Saves this axis to its own file in DRIVE Connect's folder";
     out.className = "ser-axis-job" + (j && j.state === "failed" ? " k-error" : "");
     out.textContent = !j || running ? "" : j.state === "done" ? `✓ ${j.file}` : j.state === "failed" ? "failed" : "";
     out.title = j && j.error ? j.error : j && j.file ? j.file : "";
+  } };
+}
+
+// --- one axis's own restore (Restore button in its row, user 0.11): the row's parameter file, through the axis's
+// load job (POST /axes/<d>/<s>/load); the axis goes to PM for it (the drive takes no file in OM) and stays in PM
+function serAxisRestore(drv, ax) {
+  const k = serKey(drv.id, ax.id);
+  const b = el("button", "btn", "Restore");
+  b.dataset.act = "Restore axis";
+  b.dataset.axis = k;
+  b.onclick = async () => {
+    const file = serMappedFile(drv.id, ax.id);
+    if (!file || !window.confirm(`Restore ${serAxisLabel(drv, ax)} from ${file} into parameter set ${SER.parset}?\n\n`
+      + "The axis is switched to PM for the load and stays in PM. Its parameters are overwritten.")) return;
+    b.disabled = true;
+    try {
+      SER.axisJobs[k] = await api("POST", axisUrl(drv.id, ax.id) + "/load", { name: file, set: SER.parset });
+      serAxisPoll(drv.id, ax.id);
+    } catch (e) {
+      banner("Restore axis: " + e.message);
+    }
+    serUpdate();
+  };
+  return { b, update() {
+    const j = SER.axisJobs[k];
+    const running = j && j.state === "running";
+    const file = serMappedFile(drv.id, ax.id);
+    b.disabled = serBusy() || running || !file;
+    b.title = serBusy() ? "A serial job is running" : running ? "A backup or restore of this axis is running"
+      : !file ? "Choose a parameter file in this row first" : `Loads ${file} into this axis (parameter set ${SER.parset})`;
   } };
 }
 
@@ -230,8 +260,10 @@ function serJobItem(drive, sub) {
 function serParjobItem(k) {
   const j = SER.axisJobs[k];
   return j && j.state && j.state !== "idle" ? { state: j.state, progress: j.state === "done" ? 100 : j.progress || 0,
-    text: j.error || j.warning || (j.state === "done" ? `${j.count || ""} parameters`.trim() : j.info || ""), warn: !!j.warning, file: j.file || "", what: "Backup",
-    more: [j.error, j.warning, ...(j.missing || []).map((i) => `${i}: not in DRIVE Connect's Backup export`)].filter(Boolean) } : null;
+    text: j.error || j.warning || (j.state === "done" ? (j.action === "load" ? "loaded" : `${j.count || ""} parameters`.trim()) : j.info || ""),
+    warn: !!j.warning, file: j.file || "", what: j.action === "load" ? "Restore" : "Backup",
+    refused: j.refused, more: [j.error, j.warning, ...(j.refused || []).map((x) => `${x.idn}: ${x.code} ${x.text}`),
+      ...(j.missing || []).map((i) => `${i}: not in DRIVE Connect's Backup export`)].filter(Boolean) } : null;
 }
 
 function serProgressCell(get) {
@@ -276,12 +308,27 @@ function serProgressCell(get) {
 function serDrivesBox() {
   const t = el("table", "de-conn ser-drives");
   const head = el("tr");
-  const HEAD = [["", "Check axes for Back up as a set and for Apply to selected"], ["Drive / axis", ""],
+  const HEAD = [["", "Check axes for Back up and Restore below (the check box here checks or unchecks all)"], ["Drive / axis", ""],
     ["Progress", "What runs on this drive or axis (backup, restore, firmware, restart): state, file and result"], ["EtherCAT", "EtherCAT address"],
     ["Hardware", ""], ["Firmware", "Firmware now"], ["Mode", "Drive mode (S-0-0424)"], ["State", "Axis state and diagnosis"],
     ["Parameter file", "File or set to restore into this axis"], ["Axis in file", "For a set: which axis's file of the set"],
+    ["Restore", "Loads this axis's parameter file into it"],
     ["Firmware file", "Firmware to download into this drive"], ["Back up", "This axis on its own, to its own file"]];
-  for (const [h, tip] of HEAD) { const th = el("th", h === "Back up" ? "ser-col-backup" : "", h); if (tip) th.title = tip; head.appendChild(th); }
+  // one check box in the header checks / unchecks every axis, like the Files list (user 0.11: no All/None buttons)
+  const allBox = el("input");
+  allBox.type = "checkbox";
+  allBox.setAttribute("aria-label", "Check every axis");
+  allBox.title = "Check or uncheck every axis";
+  allBox.onchange = () => {
+    if (allBox.checked) { for (const d of S.drives) for (const a of d.axes || []) SER.pick.add(serKey(d.id, a.id)); } else SER.pick.clear();
+    serUpdate();
+  };
+  for (const [i, [h, tip]] of HEAD.entries()) {
+    const th = el("th", "", h);
+    if (i === 0) th.appendChild(allBox);
+    if (tip) th.title = tip;
+    head.appendChild(th);
+  }
   const thead = el("thead");
   thead.appendChild(head);
   const tb = el("tbody");
@@ -305,7 +352,7 @@ function serDrivesBox() {
     const dProg = serProgressCell(() => serJobItem(drv.id, null));
     dr.append(td0, el("td", "", serDriveName(drv.id)), dProg.td, el("td", "", ecOf(drv) ? String(ecOf(drv)) : "–"),
       el("td", "", (axes[0] && axes[0].hardware) || "–"), el("td", "", (axes[0] && axes[0].firmware) || "–"), el("td"), el("td"),
-      el("td"), el("td"), fwTd, el("td", "ser-col-backup"));
+      el("td"), el("td"), el("td"), fwTd, el("td"));
     checks.push(dProg);
     dr.dataset.drive = drv.id;
     tb.appendChild(dr);
@@ -343,15 +390,24 @@ function serDrivesBox() {
       srcTd.appendChild(src);
       entryTd.appendChild(entry);
       const own = serAxisBackup(drv, ax);
-      const bTd = el("td", "ser-col-backup");
+      const bTd = el("td");
       const bWrap = el("div", "ser-row-backup");
       bWrap.append(own.kindSel, own.b, own.out);
       bTd.appendChild(bWrap);
-      const aProg = serProgressCell(() => serJobItem(drv.id, ax.id) || serParjobItem(k));
+      const aProg = serProgressCell(() => {         // the newer of the serial job's item and the row's own job
+        const a = serJobItem(drv.id, ax.id), b = serParjobItem(k);
+        if (!a || !b) return a || b;
+        return ((SER.axisJobs[k] || {}).started || 0) > ((SER.job || {}).started || 0) ? b : a;
+      });
+      const rest = serAxisRestore(drv, ax);
+      const rTd = el("td");
+      const rWrap = el("div", "ser-row-backup");
+      rWrap.append(rest.b);
+      rTd.appendChild(rWrap);
       r.append(td, el("td", "ser-axis", ax.name), aProg.td, el("td", "", ax.ethercat || "–"), el("td", "", ax.hardware || "–"), el("td", "", ax.firmware || "–"),
-        mode, state, srcTd, entryTd, el("td"), bTd);
+        mode, state, srcTd, entryTd, rTd, el("td"), bTd);
       tb.appendChild(r);
-      checks.push(own, aProg, { update() {
+      checks.push(own, rest, aProg, { update() {
         c.checked = SER.pick.has(k);
         c.disabled = serBusy();
         const st = S.status[key(drv.id, ax.id)] || {};
@@ -381,73 +437,62 @@ function serDrivesBox() {
     }
   }
   SER_CONTROLS.push(...checks);
-  const all = serButton("All", "Select all", () => { for (const d of S.drives) for (const a of d.axes || []) SER.pick.add(serKey(d.id, a.id)); serUpdate(); return null; }, "Check every axis");
-  const none = serButton("None", "Select none", () => { SER.pick.clear(); serUpdate(); return null; }, "Uncheck every axis");
   const info = el("output", "de-out");
-  SER_CONTROLS.push(all, none, { update() {
-    const a = serAxes();
+  SER_CONTROLS.push({ update() {
+    const a = serAxes(), n = S.drives.reduce((m, d) => m + (d.axes || []).length, 0);
+    allBox.checked = !!n && a.length === n;
+    allBox.indeterminate = !!a.length && a.length < n;
+    allBox.disabled = serBusy();
     info.textContent = `${a.length} axes checked · ${serRestoreItems().length} axes with a parameter file · ${serFirmwareItems().length} drives with a firmware file`;
-    t.classList.toggle("ser-per-axis", SER.backupMode === "axis");
   } });
-  return serBox("Drives and axes", t, serTable([serRow("Check", btnRow(all, none), "Check or uncheck every axis"), serRow("Chosen", info)]));
+  return serBox("Drives and axes", t, serTable([serRow("Chosen", info)]));
 }
 
 // --- backup ------------------------------------------------------------------------------------------------------
 
 function serBackupBox() {
+  // each axis row has its own Back up; this one backs up every CHECKED axis at once as a set (user 0.11)
   const kind = el("select", "de-select");
   for (const [v, t] of [["backup", "Backup parameters (recommended)"], ["all", "All parameters"]]) kind.appendChild(serOption(v, t));
   kind.title = "Backup = the drive's backup list (S-0-0192); All fails on some drives (XCS2: P-0-3908.10.3)";
   kind.setAttribute("aria-label", "Backup content");
-  const mode = el("div", "de-radios");
-  for (const [v, t, h] of [["axis", "Each axis on its own (Back up in its row)", "One file per axis, made when you press its row's Back up"],
-    ["set", "Checked axes as one set", "Every checked axis at once, saved together as a set (pick the axis from it when restoring)"]]) {
-    const lab = el("label", "de-radio");
-    const r = el("input");
-    r.type = "radio";
-    r.name = "ser-backup";
-    r.value = v;
-    r.checked = SER.backupMode === v;
-    r.onchange = () => { SER.backupMode = v; serUpdate(); };
-    lab.append(r, " " + t);
-    lab.title = h;
-    mode.appendChild(lab);
-  }
   const name = el("input", "de-box");
   name.value = "set-" + serStamp();
   name.setAttribute("aria-label", "Set name");
   name.title = "Name of the set; each axis's file is <set>_<drive>_<axis>.par in DRIVE Connect's folder";
   const go = serButton("Back up", "Back up set", () => ["POST", "/serial/backup", { axes: serAxes(), name: name.value.trim(), kind: kind.value }],
-    "Saves every checked axis at the same time, each to its own file, as one set", () => serAxes().length > 0, "Check axes first", "btn primary");
-  const rows = { kind: serRow("Content", kind), name: serRow("Set name", name), go: serRow("Back up", btnRow(go), "One file per checked axis") };
-  SER_CONTROLS.push(go, { update() { rows.kind.hidden = rows.name.hidden = rows.go.hidden = SER.backupMode !== "set"; } });
-  return serBox("Back up", serTable([serRow("How", mode), rows.kind, rows.name, rows.go]));
+    "Saves every checked axis at the same time, each to its own file, as one set", () => serAxes().length > 0, "Check axes in the table first", "btn primary");
+  const count = el("output", "de-out");
+  SER_CONTROLS.push(go, { update() { const n = serAxes().length; count.textContent = n ? `${n} checked axes` : "No axis checked"; } });
+  return serBox("Back up checked axes", serTable([serRow("Content", kind), serRow("Set name", name), serRow("Axes", count),
+    serRow("Back up", btnRow(go), "One file per checked axis, saved together as a set")]));
 }
 
 // --- restore -----------------------------------------------------------------------------------------------------
 
 function serRestoreBox() {
-  const src = serSelect("File or set to give the checked axes", "Parameter file for the checked axes");
+  // no file selector here (user 0.11): each axis row has its parameter file and its own Restore; this one restores
+  // every CHECKED axis that has a parameter file, all at once
   const psel = el("select", "de-select");
   for (const n of [0, 1, 2]) psel.appendChild(serOption(String(n), "Parameter set " + n));
-  psel.title = "The drive's parameter set the files are loaded into";
-  const apply = serButton("Apply", "Apply to checked", () => {
-    for (const a of serAxes()) serSetSrc(a.drive, a.sub, src.value);
-    serUpdate();
-    return null;
-  }, "Gives every checked axis this file or set (for a set each axis gets its own drive's file)", () => serAxes().length > 0, "Check axes first");
-  const clear = serButton("Clear", "Clear parameter files", () => { SER.map = {}; serUpdate(); return null; }, "No parameter file for any axis",
-    () => serRestoreItems().length > 0, "No axis has a parameter file");
+  psel.title = "The drive's parameter set the files are loaded into (also for the Restore buttons in the rows)";
+  psel.setAttribute("aria-label", "Parameter set");
+  psel.onchange = () => { SER.parset = +psel.value; serUpdate(); };
+  const items = () => { const pick = new Set(serAxes().map((a) => serKey(a.drive, a.sub))); return serRestoreItems().filter((a) => pick.has(serKey(a.drive, a.sub))); };
   const go = serButton("Restore", "Restore parameters", () => {
-    const items = serRestoreItems();
-    if (!window.confirm(`Restore ${items.length} axes at the same time?\n\n${items.map((a) => `${a.label} ← ${a.file}`).join("\n")}\n\n`
-      + "DRIVE Connect switches each axis to CM for the load; the axes stay in CM. Their parameters are overwritten.")) return null;
-    return ["POST", "/serial/restore", { items, set: +psel.value }];
-  }, "Loads every axis's parameter file, all at once", () => serRestoreItems().length > 0, "Choose a parameter file in an axis row first", "btn primary");
+    const it = items();
+    if (!window.confirm(`Restore ${it.length} axes at the same time?\n\n${it.map((a) => `${a.label} ← ${a.file}`).join("\n")}\n\n`
+      + "Each axis is switched to PM for the load and stays in PM. Their parameters are overwritten.")) return null;
+    return ["POST", "/serial/restore", { items: it, set: SER.parset }];
+  }, "Loads every checked axis's parameter file, all at once", () => items().length > 0, "Check axes that have a parameter file in their row", "btn primary");
   const count = el("output", "de-out");
-  SER_CONTROLS.push(apply, clear, go, { update() { serSrcOptions(src); const n = serRestoreItems().length; count.textContent = n ? `${n} axes` : "No axis has a parameter file"; } });
-  return serBox("Restore parameters", serTable([serRow("File for checked", src), serRow("", btnRow(apply, clear)), serRow("Into", psel),
-    serRow("Axes", count), serRow("Restore", btnRow(go), "Axes stay in CM afterwards")]));
+  SER_CONTROLS.push(go, { update() {
+    psel.value = String(SER.parset);
+    const n = items().length, all = serRestoreItems().length;
+    count.textContent = n ? `${n} checked axes with a parameter file` : all ? `${all} axes have a file, none of them checked` : "No axis has a parameter file";
+  } });
+  return serBox("Restore checked axes", serTable([serRow("Into", psel), serRow("Axes", count),
+    serRow("Restore", btnRow(go), "Axes are switched to PM for the load and stay in PM")]));
 }
 
 // --- firmware ----------------------------------------------------------------------------------------------------

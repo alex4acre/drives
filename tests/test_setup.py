@@ -138,7 +138,7 @@ class SetupTest(unittest.TestCase):
 
     def test_autotune_and_undo(self):
         self.tools.start("", *XCS)
-        for idn, v in (("P-0-0171.0.0", "100.0000"), ("P-0-0170.0.0", "50.000"), ("P-0-0169.0.0", "90.0000")):
+        for idn, v in (("P-0-0171.0.0", "100.0000"), ("P-0-0170.0.0", "50.000"), ("P-0-0169.0.0", "180.0000")):
             self.core.write_param("", *XCS, idn, v)
         kp = self.ax.params["S-0-0100.0.0"]["data"]
         self.tools.start_autotune("", *XCS, enable=True)
@@ -176,3 +176,21 @@ class SetupTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SetupDetectionTest(unittest.TestCase):
+    def test_c4700_running_is_setup(self):
+        from app import drive as d
+        # X3 .22 2026-11-08, setup mode on from DRIVE Engineering: P-0-4085 0b11 with dataState 7, P-0-0115 bit 11 off
+        self.assertTrue(d.setup_active("0b0000.0000.0000.0011", 7))
+        self.assertTrue(d.setup_active("0b0000.0000.0000.0011", 3))
+        self.assertFalse(d.setup_active("0b0000.0000.0000.0011", 15))     # command error
+        self.assertFalse(d.setup_active("0b0000.0000.0000.0000", 0))
+
+    def test_travel_too_short(self):
+        from app.setup import _too_short
+        vals = {"P-0-0171.0.0": {"value": "1000.0000", "unit": "rpm"}, "P-0-0170.0.0": {"value": "10.000", "unit": "rad/s²"},
+                "P-0-0169.0.0": {"value": "360.0000", "unit": "°"}, "P-0-0166.0.0": {}, "P-0-0167.0.0": {}}
+        self.assertIn("C1806", _too_short(vals, 0x2FB))                 # the XCS2 at .22: needs ~63000 deg
+        vals["P-0-0171.0.0"]["value"] = "50"
+        self.assertIsNone(_too_short(vals, 0x2FB))

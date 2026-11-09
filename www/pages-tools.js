@@ -559,7 +559,7 @@ function openBackup() {
   load.onclick = async () => {
     const f = fileSel.value;
     if (!f) return;
-    if (!window.confirm(`Load ${f} into ${S.sel.label} (parameter set ${setSel.value})?\n\nThe file's values overwrite the axis's parameters. Loading usually needs parameter mode (PM).`)) return;
+    if (!window.confirm(`Load ${f} into ${S.sel.label} (parameter set ${setSel.value})?\n\nThe file's values overwrite the axis's parameters. The axis is switched to parameter mode (PM) for the load and stays in PM.`)) return;
     try {
       showJob(await api("POST", url + "/load", { name: f, set: parseInt(setSel.value, 10) }));
       pollJob();
@@ -573,7 +573,7 @@ function openBackup() {
       tRow("File name", name, "Name of the new file in DRIVE Connect's folder"),
       tRow("Content", kinds, "Which parameters go into the file"),
       tRow("", save))),
-    deOpenBox(gb("Load into the drive", { note: "Loading overwrites the axis's parameters with the file's values. It usually needs parameter mode (PM): switch with the PM button at the top. Not yet tried on a device." },
+    deOpenBox(gb("Load into the drive", { note: "Loading overwrites the axis's parameters with the file's values. The drive takes a file only in PM (in OM it answers 94: Parameter device error): the app switches the axis to PM first, and it stays in PM. Drive enable must be off." },
       deSelectRow("File", fileSel), deSelectRow("Parameter set", setSel), tRow("", load))),
     deOpenBox(gb("Progress", tRow("State", progBox, "The last backup or load of this axis"))),
     deOpenBox(gb("Files on the controller", { wide: true, link: ["Refresh", () => refreshFiles(), "Read the folder again"],
@@ -596,3 +596,165 @@ function deSelectRow(label, sel, wide) {
   return tr;
 }
 
+
+// --- parameter compare (user 0.11): this axis against a file or another axis --------------------------------------
+// The backend exports both sides as DRIVE Connect "Backup" files and compares them record by record (app/compare.py).
+// The result is kept per axis: every parameter list shows the reference value in a "Compared" column and marks the
+// rows that differ; this page shows only the differences.
+
+const CMP_KIND = { differs: "Differs", "only here": "Only on this axis", "only in reference": "Only in the reference" };
+
+async function cmpLoad(drive, sub) {
+  try {
+    const j = await api("GET", axisUrl(drive, sub) + "/compare");
+    S.cmp[key(drive, sub)] = j;
+    return j;
+  } catch (e) {
+    return null;
+  }
+}
+
+function cmpOf(drive, sub) {
+  const j = S.cmp[key(drive, sub)];
+  return j && j.state === "done" ? j : null;
+}
+
+function openCompare() {
+  if (!S.sel) return;
+  const body = dePage("compare", "Compare",
+    "Compare this axis's parameters with a parameter file on the controller or with another axis. The parameter lists then show the other value in a Compared column and mark what differs.");
+  const gen = P.gen;
+  const { drive, sub } = S.sel;
+  const url = axisUrl(drive, sub);
+
+  const src = el("select", "de-select");
+  src.id = "cmp-src";
+  src.title = "What to compare this axis with";
+  src.setAttribute("aria-label", "Compare with");
+  const go = el("button", "btn primary", "Compare");
+  go.id = "cmp-go";
+  go.title = "Exports this axis (and the other axis) through DRIVE Connect and compares the Backup parameters (S-0-0192)";
+  const clear = el("button", "btn", "Clear");
+  clear.id = "cmp-clear";
+  clear.title = "Forget the comparison: the parameter lists show no Compared column";
+  const state = el("output", "de-out");
+  state.id = "cmp-state";
+  const onlyDiff = el("input");
+  onlyDiff.type = "checkbox";
+  onlyDiff.id = "cmp-values-only";
+  onlyDiff.title = "Leave out parameters that are only on one side";
+  const onlyLab = el("label", "de-radio");
+  onlyLab.append(onlyDiff, " Only parameters on both sides");
+  onlyLab.title = onlyDiff.title;
+
+  const table = el("table", "de-conn de-cmp-diffs");
+  table.id = "cmp-table";
+  const hr = el("tr");
+  for (const [h, t] of [["IDN", "Parameter number"], ["Name", ""], ["This axis", "The value on this axis"], ["Reference", "The value in the file or on the other axis"],
+    ["Unit", ""], ["", "Differs, or only on one side"]]) { const th = el("th", "", h); if (t) th.title = t; hr.appendChild(th); }
+  const thead = el("thead");
+  thead.appendChild(hr);
+  const tbody = el("tbody");
+  table.append(thead, tbody);
+
+  async function fillSources() {
+    let files = [];
+    try { files = await api("GET", "/parfiles"); } catch (e) { banner("Parameter files: " + e.message); }
+    if (gen !== P.gen) return;
+    const keep = src.value;
+    const gf = el("optgroup");
+    gf.label = "Parameter files";
+    for (const f of files) { const o = el("option", "", f.name); o.value = "file:" + f.name; o.title = `${f.motor || ""}${f.count ? `, ${f.count} parameters` : ""}`; gf.appendChild(o); }
+    const ga = el("optgroup");
+    ga.label = "Other axes (online)";
+    for (const d of S.drives) for (const a of d.axes || []) {
+      if (d.id === drive && a.id === sub) continue;
+      const o = el("option", "", `${d.deviceType || d.id} · ${a.name}`);
+      o.value = "axis:" + d.id + "/" + a.id;
+      o.title = `${d.id} ${a.id}`;
+      ga.appendChild(o);
+    }
+    src.replaceChildren(...(gf.children.length ? [gf] : []), ...(ga.children.length ? [ga] : []));
+    if ([...src.options].some((o) => o.value === keep)) src.value = keep;
+    const j = S.cmp[key(drive, sub)];
+    if (j && j.state !== "idle" && !keep) src.value = j.refFile ? "file:" + j.refFile : j.refAxis ? `axis:${j.refAxis.drive}/${j.refAxis.sub}` : src.value;
+    go.disabled = !src.options.length || (j && j.state === "running");
+  }
+
+  function show(j) {
+    const running = j.state === "running";
+    go.disabled = running || !src.options.length;
+    clear.disabled = running || j.state === "idle";
+    state.className = "de-out" + (j.state === "failed" ? " bad" : j.state === "done" ? (j.diffs.length ? " warn" : " good") : "");
+    state.textContent = j.state === "idle" ? "Nothing compared yet"
+      : running ? `Comparing with ${j.ref}: ${j.info || "…"}`
+        : j.state === "failed" ? `Compare with ${j.ref} failed: ${j.error || ""}`
+          : `${j.ref}: ${j.diffs.length ? j.diffs.length + " differences" : "no differences"} in ${j.counts.mine} / ${j.counts.ref} parameters (${fmtTime(j.finished)})`;
+    tbody.replaceChildren();
+    const rows = j.state === "done" ? j.diffs.filter((x) => !onlyDiff.checked || x.kind === "differs") : [];
+    if (!rows.length) {
+      const r = el("tr");
+      const td = el("td", "muted", j.state === "done" ? "No differences" : "Choose what to compare with and press Compare");
+      td.colSpan = 6;
+      r.appendChild(td);
+      tbody.appendChild(r);
+    }
+    for (const x of rows) {
+      const r = el("tr", "cmp-diff");
+      r.dataset.idn = x.idn;
+      const idnTd = el("td", "mono", x.idn);
+      const mine = el("td", "mono", x.mine ?? "–");
+      const ref = el("td", "mono cmp-ref", x.ref ?? "–");
+      mine.title = x.mine ?? "Not on this axis";
+      ref.title = x.ref ?? "Not in the reference";
+      r.append(idnTd, el("td", "", x.name), mine, ref, el("td", "", x.unit || ""), el("td", "", CMP_KIND[x.kind] || x.kind));
+      tbody.appendChild(r);
+    }
+  }
+
+  async function poll() {
+    while (gen === P.gen) {
+      const j = await cmpLoad(drive, sub);
+      if (!j || gen !== P.gen) return;
+      show(j);
+      if (j.state !== "running") {
+        if (j.state === "done") banner(state.textContent, true);
+        else if (j.state === "failed") banner(state.textContent);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  }
+
+  go.onclick = async () => {
+    const v = src.value;
+    if (!v) return;
+    const bodyJ = v.startsWith("file:") ? { file: v.slice(5) } : { axis: { drive: v.slice(5).split("/")[0], sub: v.slice(5).split("/").slice(1).join("/") } };
+    try {
+      S.cmp[key(drive, sub)] = await api("POST", url + "/compare", bodyJ);
+      show(S.cmp[key(drive, sub)]);
+      poll();
+    } catch (e) {
+      banner("Not compared: " + e.message);
+    }
+  };
+  clear.onclick = async () => {
+    try {
+      S.cmp[key(drive, sub)] = await api("DELETE", url + "/compare");
+      show(S.cmp[key(drive, sub)]);
+    } catch (e) {
+      banner("Not cleared: " + e.message);
+    }
+  };
+  onlyDiff.onchange = () => show(S.cmp[key(drive, sub)] || { state: "idle" });
+
+  body.appendChild(deGrid(
+    deOpenBox(gb("Compare with", { wide: true, note: "Both sides are DRIVE Connect Backup exports (the drive's backup list S-0-0192), compared record by record. An export takes about 15 s per axis." },
+      deSelectRow("Reference", src, true), tRow("", btnRow(go, clear)), tRow("State", state, "The last comparison of this axis"))),
+    deOpenBox(gb("Differences", { wide: true, note: "Only the parameters that differ. The parameter lists (Show these parameters as a list, Parameters) show the reference value next to the axis's value and mark these rows." },
+      tRow("", onlyLab), table))));
+  deFinish(body);
+  show(S.cmp[key(drive, sub)] || { state: "idle" });
+  fillSources();
+  cmpLoad(drive, sub).then((j) => { if (j && gen === P.gen) { show(j); fillSources(); if (j.state === "running") poll(); } });
+}

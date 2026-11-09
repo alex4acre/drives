@@ -230,7 +230,7 @@ class SerialJob:
             self._item(i, state="running", info="import")
             try:
                 self._busy(it["drive"], it["sub"])
-                r = self.core.import_par(it["drive"], it["sub"], it["file"], set_index, self._progress(i))
+                r = self.core.import_par(it["drive"], it["sub"], it["file"], set_index, self._progress(i), token)
                 if r["refused"]:
                     self._item(i, state="done", progress=100, refused=r["refused"],
                                warning=f"loaded; {len(r['refused'])} refused (EtherCAT master's): "

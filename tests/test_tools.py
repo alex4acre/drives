@@ -169,9 +169,15 @@ class BackupLoadTest(unittest.TestCase):
     def test_load(self):
         self.core.backup("", *XCS, "b", "backup")
         self.done()
+        ax = self.bus.drives[XCS[0]]["axes"][XCS[1]]
+        self.core.load("", *XCS, "b.par", 1)
+        self.assertIn("drive enable is on", self.done()["error"])                # AF: refused, nothing sent
+        ax.state = "Ab"
+        self.assertEqual(ax.mode, "OM")
         job = self.core.load("", *XCS, "b.par", 1)
         self.assertEqual((job["action"], job["set"]), ("load", 1))
         self.assertEqual(self.done()["state"], "done")
+        self.assertEqual(ax.mode, "PM")                # OM -> PM first: the drive takes no file in OM (X3, "94")
         with self.assertRaises(ValueError):
             self.core.load("", *XCS, "missing", 0)
         with self.assertRaises(ValueError):
@@ -301,3 +307,50 @@ class FakeScopeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CompareTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.bus = FakeBus()
+        self.bus.task_s = 0.3
+        self.bus.par_dir = os.path.join(self.tmp.name, "DRIVEConnect")
+        self.core = Core(os.path.join(self.tmp.name, "app"), self.bus, log=lambda *a: None, par_dir=self.bus.par_dir)
+
+    def tearDown(self):
+        self.core.stop()
+        self.tmp.cleanup()
+
+    def cmp(self):
+        return wait(lambda: (lambda j: j if j["state"] in ("done", "failed") else None)(self.core.compare.get(*XCS)))
+
+    def test_file_and_axis(self):
+        self.core.backup("", *XCS, "ref", "backup")
+        wait(lambda: self.core.parjob(*XCS)["state"] == "done" or None)
+        self.core.write_param("", *XCS, "P-0-0004.0.0", "777")
+        self.core.compare.start("", *XCS, {"file": "ref"})
+        j = self.cmp()
+        self.assertEqual(j["state"], "done", j)
+        kp = [x for x in j["diffs"] if x["idn"] == "P-0-0004.0.0"]
+        self.assertEqual(len(kp), 1, j["diffs"])
+        self.assertEqual(kp[0]["kind"], "differs")
+        self.assertIn("P-0-0004.0.0", j["values"])
+        self.assertEqual([n for n in os.listdir(self.bus.par_dir) if n.startswith(".de-cmp")], [])   # temp files gone
+        self.assertNotIn(".de-cmp", str([f["name"] for f in self.core.parfiles()]))
+        other = self.core.drives("")[1]
+        self.core.compare.start("", *XCS, {"axis": {"drive": other["id"], "sub": other["axes"][0]["id"]}})
+        j = self.cmp()
+        self.assertEqual(j["state"], "done", j)
+        self.assertTrue(j["diffs"])
+        with self.assertRaises(ValueError):
+            self.core.compare.start("", *XCS, {"axis": {"drive": XCS[0], "sub": XCS[1]}})
+        with self.assertRaises(ValueError):
+            self.core.compare.start("", *XCS, {"file": "missing"})
+        self.assertEqual(self.core.compare.clear(*XCS)["state"], "idle")
+
+    def test_display(self):
+        from app import compare
+        self.assertEqual(compare.display("01100000000000010000000000000001", ["0000.0000.0000.0111"]), "0b0000.0000.0000.0111")
+        self.assertEqual(compare.display("01100000010101100000000000000001", ["20", "20", "S-0-0144", "S-0-0386"]), "S-0-0144 S-0-0386")
+        self.assertEqual(compare.display("01100000000100010000000000000001", ["125"]), "125")
+        self.assertEqual(compare.display("01100000010000010000000000000001", ["10 10 FirstDrive"]), "FirstDrive")

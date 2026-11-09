@@ -30,6 +30,7 @@ from app import drive as d
 from app import parfile
 from app.scope import ScopeJob
 from app.setup import SetupTools
+from app.compare import Compare
 from app.serial import SerialJob
 from app.framework.appdata import JsonFile
 from app.framework.bus import BusError
@@ -122,6 +123,7 @@ class Core:
         self.index = os.path.join(data_dir, "parfiles.json")         # backup type and axis of the files made here
         self.scope = ScopeJob(self)                                  # the multi-axis oscilloscope (app/scope.py)
         self.setup = SetupTools(self, data_dir)                      # setup mode, jog, autotune (app/setup.py)
+        self.compare = Compare(self)                                 # parameter compare (app/compare.py)
         self.serial = SerialJob(self, data_dir)                      # serial commissioning (app/serial.py)
 
     @property
@@ -313,21 +315,25 @@ class Core:
         def one(bus, idn):
             try:
                 raw = bus.read(self.param_path(drive, sub, idn))
-                return idn, (raw.get("data") if isinstance(raw, dict) else raw), None
+                if isinstance(raw, dict):
+                    return idn, raw.get("data"), raw.get("dataState"), None
+                return idn, raw, None, None
             except BusError as e:
-                return idn, None, str(e)
-        values, errors = {}, {}
-        for idn, value, err in self.reads.map(one, d.STATUS_IDNS, token):
+                return idn, None, None, str(e)
+        values, errors, states = {}, {}, {}
+        for idn, value, state, err in self.reads.map(one, d.STATUS_IDNS, token):
             if err:
-                errors[idn] = err
+                if idn != d.SETUP_CMD:              # a drive without C4700 is still online
+                    errors[idn] = err
             else:
                 values[idn] = value
+                states[idn] = state
         st = d.axis_state(values.get(d.AXIS_STATUS))
         return {"state": st["code"], "stateText": st["text"], "error": st["error"],
                 "mode": d.axis_mode(values.get(d.STM_STATUS)),
                 "diagnosis": d.diagnosis(values.get(d.DIAG_TEXT)),
                 "raw": {k: values.get(k) for k in d.STATUS_IDNS}, "errors": errors,
-                "setup": bool((d.parse_int(values.get(d.AXIS_STATUS)) or 0) & (1 << 11)),   # P-0-0115 bit 11
+                "setup": d.setup_active(values.get(d.SETUP_CMD), states.get(d.SETUP_CMD)),   # C4700 running
                 "online": not errors}
 
     # --- commands ------------------------------------------------------------------------------------------
@@ -631,12 +637,33 @@ class Core:
             self.log(f"{drive}/{sub}: {self.LOAD_CMD} not cleared: {e}")
         return False
 
-    def import_par(self, drive, sub, name, set_index, progress) -> dict:
+    def to_pm_for_import(self, token, drive, sub, progress=None):
+        """The drive takes a parameter file in PM (or CM) only: in OM every import-parameter ended "94: Parameter
+        device error" after the whole file was sent; the user switched 945 to PM and the same file loaded with
+        warnings (X3 .22, 2026-11-08). DRIVE Connect 4.6.3 doesn't switch by itself. The axis stays in PM after."""
+        st = self.status(token, drive, sub)
+        if st.get("setup"):
+            raise ValueError("setup mode is on: exit it first (the drive takes no parameter file in setup mode)")
+        if st["state"] in ("AF", "AH"):
+            raise ValueError(f"drive enable is on ({st['state']}): switch it off first")
+        if st["mode"] in ("PM", "CM"):
+            return st["mode"]
+        if progress:
+            progress({"progress": 0, "progressInfo": "switching to PM"})
+        r = self.run_command(token, drive, sub, d.MODE_COMMANDS["PM"])
+        if r["result"] != "done":
+            num = r["diagnosis"].get("number")
+            raise RuntimeError(f"PM not reached ({r['result']}{', ' + num if num else ''}): the drive takes a "
+                               f"parameter file only in PM")
+        return "PM"
+
+    def import_par(self, drive, sub, name, set_index, progress, token=None) -> dict:
         """import-parameter of a file in DRIVE Connect's folder into one axis. The file goes in as a copy when it has
-        empty unit lines (parfile.import_copy). DRIVE Connect switches the axis to CM for it and leaves it there (user:
-        stays in CM). A C6704 whose refused parameters are all 7005/700A (owned by the EtherCAT master) counts as
+        empty unit lines (parfile.import_copy). The axis goes to PM first (to_pm_for_import) and stays there. A C6704 whose refused parameters are all 7005/700A (owned by the EtherCAT master) counts as
         loaded: {"refused": [...]} (user 2026-11-08: load all, report as warning); any other failure raises."""
         path = f"{self.axis_path(drive, sub)}/import-parameter"
+        if token is not None:
+            self.to_pm_for_import(token, drive, sub, progress)
         self.clear_load_command(drive, sub)          # a load left in error blocks the next one and setup mode
         send, fixed = parfile.import_copy(self.par_dir, name, f"{drive}_{sub}")
         try:
@@ -727,7 +754,7 @@ class Core:
                 ax.parjob.update(progress=task.get("progress", 0), info=task.get("progressInfo", ""))
 
         def run():
-            r = self.import_par(drive, sub, name, set_index, progress)
+            r = self.import_par(drive, sub, name, set_index, progress, token)
             if r["refused"]:
                 return {"warning": f"loaded; {len(r['refused'])} parameters refused by the drive (owned by the EtherCAT "
                                    f"master): " + ", ".join(x["idn"] for x in r["refused"]), "refused": r["refused"]}

@@ -55,9 +55,13 @@ class SerialTest(unittest.TestCase):
         self.bus.import_refuse = {}
         self.serial.restore("", [dict(a, file=f"line1_{a['drive']}_{a['sub']}.par") for a in AXES])
         st = self.wait()
+        self.assertIn("drive enable is on", st["items"][0]["error"])            # the XCS is enabled (AF)
+        self.bus.drives[XCS[0]]["axes"][XCS[1]].state = "Ab"
+        self.serial.restore("", [dict(a, file=f"line1_{a['drive']}_{a['sub']}.par") for a in AXES])
+        st = self.wait()
         self.assertEqual(st["state"], "done", st)
         self.assertEqual([it["info"] for it in st["items"]], ["loaded", "loaded"])
-        self.assertEqual(self.bus.drives[XMD]["axes"]["subdevice-0"].mode, "CM")       # stays in CM (user)
+        self.assertEqual(self.bus.drives[XMD]["axes"]["subdevice-0"].mode, "PM")       # switched to PM for the load, stays
 
     def test_backup_runs_in_parallel(self):
         self.bus.task_s = 1.0
@@ -124,6 +128,7 @@ class SerialTest(unittest.TestCase):
         self.serial.backup("", AXES, "s2")
         self.wait()
         del self.bus.drives[XMD]
+        self.bus.drives[XCS[0]]["axes"][XCS[1]].state = "Ab"
         self.serial.restore("", [dict(a, file=f"s2_{a['drive']}_{a['sub']}.par") for a in AXES])
         st = self.wait()
         self.assertEqual([it["state"] for it in st["items"]], ["done", "skipped"])

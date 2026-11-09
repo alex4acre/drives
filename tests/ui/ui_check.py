@@ -390,13 +390,38 @@ try:
     b.js("$('bk-file').value = 'ui-backup.par'")
     b.click("#bk-load")
     b.check(b.until("$('banner').textContent.startsWith('Loading ui-backup.par into set 0: done')", 15), "file loaded into the drive")
-    # 0.9.0: as on the X3, DRIVE Connect leaves the axis in CM after a load (user: stays there); refused bus parameters warn
-    b.check(b.until("$('st-cm').classList.contains('on')", 10), "after the load the axis is in CM")
+    # 0.11: the drive takes a file in PM only (X3: "94" in OM): the app switches to PM first, the axis stays there
+    b.check(b.until("$('st-pm').classList.contains('on')", 10), "after the load the axis is in PM")
     b.check(b.until("[...document.querySelectorAll('#page-body .de-out.warn')].some(o => o.textContent.includes('refused by the drive'))", 10),
             "refused bus parameters shown as a warning")
-    b.js("$('st-pm').click()")
-    b.check(b.until("$('st-pm').classList.contains('on')", 10), "back to PM after the load")
     b.shot("6c-backup")
+
+    # 0.11 parameter compare: own tree node, a file or another axis, differences only, Compared column in the lists
+    tool("compare")
+    b.check(b.until("$('page-title').textContent.startsWith('Compare')"), "compare page opens from its tree node")
+    b.check(b.until("[...$('cmp-src').options].some(o => o.value === 'file:ui-backup.par') && [...$('cmp-src').options].some(o => o.value.startsWith('axis:'))"),
+            "compare with: parameter files and the other axes")
+    b.js("$('cmp-src').value = [...$('cmp-src').options].find(o => o.value.startsWith('axis:')).value")
+    b.click("#cmp-go")
+    b.check(b.until("$('cmp-state').textContent.includes('differences')", 30), "compare with another axis done")
+    b.check(b.until("$('cmp-table').querySelectorAll('tbody tr.cmp-diff').length > 0"), "only the differences are listed")
+    b.shot("6d-compare")
+    tool("drive control loops")
+    b.until("$('page-title').textContent.startsWith('Drive control loops')", 10)
+    b.js("[...document.querySelectorAll('#page-body button.linkbtn')].find(x => x.textContent.startsWith('Show these parameters as a list')).click()")
+    b.check(b.until("!$('params-view').hidden && !$('th-cmp').hidden && document.querySelectorAll('#params-body td.cmp-ref').length > 0", 15),
+            "parameter list shows a Compared column")
+    b.js("window.__diffIdn = null")
+    tool("compare")
+    b.until("$('page-title').textContent.startsWith('Compare') && $('cmp-table').querySelector('tbody tr.cmp-diff')", 10)
+    b.js("window.__diffIdn = $('cmp-table').querySelector('tbody tr.cmp-diff').dataset.idn; const q = $('search'); q.value = window.__diffIdn; q.dispatchEvent(new Event('input'))")
+    b.check(b.until("!$('params-view').hidden && [...document.querySelectorAll('#params-body tr.cmp-diff')].some(r => r.dataset.idn === window.__diffIdn)", 15),
+            "rows that differ are marked (search for a differing IDN)")
+    b.shot("6e-compare-list")
+    tool("compare")
+    b.until("$('page-title').textContent.startsWith('Compare') && !$('cmp-clear').disabled", 10)
+    b.click("#cmp-clear")
+    b.check(b.until("$('cmp-state').textContent.startsWith('Nothing compared')"), "clear forgets the comparison")
 
     # right-click works on every page control: lamps, meters, radios, selects, values made from several parameters
     def ctx_on(sel_js, what, more=""):
@@ -783,6 +808,9 @@ try:
     setrow("Motion range", "Travel distance", "90")
     setrow("Motion range", "Velocity", "100")
     setrow("Motion range", "Acceleration", "50")
+    b.js(f"{BTN.format('Start autotune (C1800)')}.click()")
+    b.check(b.until("$('banner').textContent.includes('C1806')", 10), "0.11: travel too short for velocity/acceleration refused before C1806")
+    setrow("Motion range", "Travel distance", "180")
     layout(b, "autotune")
     b.check(b.js("return new Set([...document.querySelectorAll('#page-body .de-btns > button')].map(x => Math.round(x.getBoundingClientRect().width))).size === 1"),
             "autotune: every button the same width")
@@ -844,7 +872,18 @@ try:
     XCSAX = "XCS-7260109033456/subdevice-0"
     XMDAX1, XMDAX2 = "XMD-7260207098639/subdevice-0", "XMD-7260207098639/subdevice-1"
     b.check(b.js("return document.querySelectorAll('.ser-drives button[data-act=\"Back up axis\"]').length === 3"
-                 " && getComputedStyle(document.querySelector('.ser-col-backup')).display !== 'none'"), "per-axis backup: a Back up button in each axis row")
+                 " && document.querySelectorAll('.ser-drives button[data-act=\"Restore axis\"]').length === 3"),
+            "every axis row has its own Back up and Restore (0.11: always shown)")
+    b.check(b.js("return !document.querySelector('input[name=\"ser-backup\"]') && !document.querySelector('button[data-act=\"Select all\"]')"
+                 " && !document.querySelector('select[aria-label=\"Parameter file for the checked axes\"]') && !document.querySelector('button[data-act=\"Apply to checked\"]')"),
+            "0.11: no backup option buttons, no All/None buttons, no restore file selector")
+    b.check(b.js(f"const r = document.querySelector('tr[data-axis=\"{XCSAX}\"]'), bt = r.querySelector('button[data-act=\"Back up axis\"]'), sel = r.querySelector('select.ser-kind');"
+                 " return Math.abs(bt.getBoundingClientRect().height - sel.getBoundingClientRect().height) <= 1"),
+            "row Back up button as tall as the drop-downs")
+    b.js("document.querySelector('.ser-drives thead input[type=checkbox]').click()")
+    b.check(b.until("[...document.querySelectorAll('.ser-drives input[data-axis]')].every(c => c.checked)"), "header check box checks every axis")
+    b.js("document.querySelector('.ser-drives thead input[type=checkbox]').click()")
+    b.check(b.until("[...document.querySelectorAll('.ser-drives input[data-axis]')].every(c => !c.checked)"), "and unchecks them again")
     b.js(f"document.querySelector('button[data-act=\"Back up axis\"][data-axis=\"{XCSAX}\"]').click()")
     b.check(b.js(f"return document.querySelector('select.ser-kind[data-axis=\"{XCSAX}\"]').value === 'backup'"), "each row has its own backup type")
     b.check(b.until(f"document.querySelector('tr[data-axis=\"{XCSAX}\"] .ser-axis-job').textContent.startsWith('✓ XCS2_')", 20),
@@ -853,8 +892,6 @@ try:
     b.check(b.js(f"const c = document.querySelector('tr[data-axis=\"{XCSAX}\"] td.ser-axis-check'), d = document.querySelector('tr.ser-drive td');"
                  " return c.querySelector('input').getBoundingClientRect().left - d.querySelector('input').getBoundingClientRect().left >= 16"),
             "axis check boxes indented like the axis names")
-    b.js("document.querySelector('input[name=\"ser-backup\"][value=\"set\"]').click()")
-    b.check(b.until("getComputedStyle(document.querySelector('.ser-col-backup')).display === 'none'"), "set backup: row buttons hidden")
     b.check(b.until(f"{BTN.format('Back up set')}.disabled"), "nothing checked: set backup locked")
     b.js("document.querySelector('.ser-drives tr.ser-drive[data-drive=\"XMD-7260207098639\"] input').click()")
     b.check(b.until("[...document.querySelectorAll('.ser-drives input[data-axis]')].filter(c => c.checked).length === 2"), "drive check box checks both XMD axes")
@@ -863,32 +900,42 @@ try:
     b.check(b.until("$('ser-state').textContent.startsWith('Backup of set uiset: done')", 30), "backup set done")
     b.check(b.js("return document.querySelectorAll('.ser-progress tbody tr.st-done').length === 2"), "both axes saved")
     b.check(b.js(f"return document.querySelector('tr[data-axis=\"{XMDAX2}\"] .ser-row-prog-text').textContent === 'Backup: done'"), "set backup: progress in each axis row")
-    # restore: the set to the checked axes, each gets its own axis's file
-    b.until("[...document.querySelectorAll('select[aria-label=\"Parameter file for the checked axes\"] option')].some(o => o.value === 'set:uiset')")
-    b.js("const s = document.querySelector('select[aria-label=\"Parameter file for the checked axes\"]'); s.value = 'set:uiset'")
-    b.js(f"{BTN.format('Apply to checked')}.click()")
+    # restore: the set in each XMD row (each gets its own axis's file), then Restore checked axes
+    for ax in (XMDAX1, XMDAX2):
+        b.until(f"[...document.querySelector('select[aria-label^=\"Parameter file\"][data-axis=\"{ax}\"]').options].some(o => o.value === 'set:uiset')")
+        b.js(f"const s = document.querySelector('select[aria-label^=\"Parameter file\"][data-axis=\"{ax}\"]'); s.value = 'set:uiset'; s.dispatchEvent(new Event('change'))")
     b.check(b.until(f"document.querySelector('select[aria-label^=\"Axis in file\"][data-axis=\"{XMDAX2}\"]').value === 'uiset_XMD-7260207098639_subdevice-1.par'"
                     f" && document.querySelector('select[aria-label^=\"Axis in file\"][data-axis=\"{XMDAX1}\"]').value === 'uiset_XMD-7260207098639_subdevice-0.par'"),
-            "apply a set: each axis gets its own file from the set")
-    # the XCS axis: its own single file
+            "a set in a row: each axis gets its own file from the set")
+    b.check(b.js(f"return document.querySelector('button[data-act=\"Restore axis\"][data-axis=\"{XCSAX}\"]').disabled"), "row Restore locked without a file")
     b.js(f"const s = document.querySelector('select[aria-label^=\"Parameter file\"][data-axis=\"{XCSAX}\"]');"
          " const o = [...s.options].find(o => o.value.startsWith('file:XCS2_')); s.value = o.value; s.dispatchEvent(new Event('change'))")
-    b.check(b.until(f"document.querySelector('select[aria-label^=\"Axis in file\"][data-axis=\"{XCSAX}\"]').disabled"), "single file: no axis to choose")
+    b.check(b.until(f"document.querySelector('select[aria-label^=\"Axis in file\"][data-axis=\"{XCSAX}\"]').disabled"
+                    f" && !document.querySelector('button[data-act=\"Restore axis\"][data-axis=\"{XCSAX}\"]').disabled"), "single file: no axis to choose, row Restore possible")
     b.js("window.confirm = (m) => { window.__conf = m; return true; }")
-    b.check(b.until(f"!{BTN.format('Restore parameters')}.disabled", 10), "restore possible")
+    b.check(b.until(f"!{BTN.format('Restore parameters')}.disabled", 10), "restore of the checked axes possible")
     b.js(f"{BTN.format('Restore parameters')}.click()")
     b.check(b.until("$('ser-state').textContent.startsWith('Restore: done')", 30), "restore done")
-    b.check(b.js("return window.__conf.includes('uiset_XMD-7260207098639_subdevice-1.par') && window.__conf.includes('stay in CM') && window.__conf.includes('Restore 3 axes')"),
-            "restore confirm lists each axis's file")
+    b.check(b.js("return window.__conf.includes('uiset_XMD-7260207098639_subdevice-1.par') && window.__conf.includes('stays in PM') && window.__conf.includes('Restore 2 axes')"
+                 " && !window.__conf.includes('XCS2_')"),
+            "restore confirm: only the checked axes, each with its file")
     b.check(b.js("return $('ser-state').textContent.includes('with warnings') && [...document.querySelectorAll('.ser-progress td.k-warning')].some(td => td.textContent.includes('refused'))"),
             "parameters the master owns refused: shown as a warning")
-    b.check(b.until(f"document.querySelector('tr[data-axis=\"{XMDAX1}\"]').children[6].textContent === 'CM'", 10), "restored axes stay in CM")
+    b.check(b.until(f"document.querySelector('tr[data-axis=\"{XMDAX1}\"]').children[6].textContent === 'PM'", 10), "restored axes were switched to PM and stay there")
     b.check(b.js(f"const td = document.querySelector('tr[data-axis=\"{XMDAX1}\"]').children[2]; return td.classList.contains('ser-row-prog')"
                  " && td.textContent.includes('Restore: done') && td.textContent.includes('uiset_XMD-7260207098639_subdevice-0.par') && td.textContent.includes('refused')"),
             "restore result (state, file, refused parameters) next to the axis name")
     b.check(b.js(f"const d = document.querySelector('tr[data-axis=\"{XMDAX1}\"] details.ser-row-more'); return !!d && !d.hidden && !d.open"
                  " && [...d.querySelectorAll('li')].some(li => li.textContent.startsWith('P-0-0004.0.0: 700A'))"),
             "a Details link lists the refused parameters")
+    # one axis with its own Restore button (the axis's load job)
+    b.js(f"document.querySelector('button[data-act=\"Restore axis\"][data-axis=\"{XMDAX2}\"]').click()")
+    b.js("window.__pj = null; (async () => { for (let i = 0; i < 100; i++) { const j = await api('GET', '/axes/XMD-7260207098639/subdevice-1/parjob');"
+         " if (j.action === 'load' && j.state !== 'running') { window.__pj = j; return; } await new Promise((r) => setTimeout(r, 300)); } })()")
+    b.check(b.until(f"window.__pj && window.__pj.state === 'done'"
+                    f" && document.querySelector('tr[data-axis=\"{XMDAX2}\"] .ser-row-prog-text').textContent === 'Restore: done'", 30),
+            "row Restore: progress and result in that row")
+    b.check(b.js("return window.__conf.includes('uiset_XMD-7260207098639_subdevice-1.par') && window.__conf.includes('PM')"), "row Restore asks first, names the file")
     # 0.10 Files box at the bottom: drop area, list with icons, WebDAV upload / download / delete (fake share)
     b.check(b.js("const f = $('ser-files'); return !!f && f === [...document.querySelectorAll('#page-body fieldset')].pop() && !!f.querySelector('.ser-drop')"),
             "Files box is the last box, with a drop area")

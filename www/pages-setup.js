@@ -3,7 +3,7 @@
 // and Undo. The backend does the drive side (app/setup.py); this page only calls it:
 //   GET/POST setup {active}, POST setup/power {on}, POST jog {direction} every 200 ms while held, POST step {distance},
 //   GET/POST/DELETE autotune, POST autotune/undo.
-// Bits: P-0-0115 bit 11 = setup mode active; P-0-0165 = what autotune does (bit 0 the axis moves, 1 velocity loop,
+// Bits: setup mode = C4700 (P-0-4085) running (backend drive.setup_active; P-0-0115 bit 11 stays off on the XCS2); P-0-0165 = what autotune does (bit 0 the axis moves, 1 velocity loop,
 // 2 position loop, 3 frequency response, 4 filters, 5 load inertia, 6 acceleration feedforward, 7 max. acceleration,
 // 8 offset, 9 travel distance instead of end positions). P-0-0164 application 0..4.
 // User's choices (2026-11-08): when the control (ctrlX MOTION / PLC) has the axis, warn and ask, don't refuse; jog is
@@ -12,7 +12,7 @@
 
 "use strict";
 
-const SETUP_BIT = 0x800;                                    // P-0-0115 bit 11
+const SETUP_CMD_BIT = 0b10;                                // P-0-4085 bit 1: C4700 started (0b11) = setup mode on
 const inSetup = () => !!axisSt().setup;
 const isOn = () => axisSt().state === "AF";
 const setupUrl = (path) => axisUrl(S.sel.drive, S.sel.sub) + path;
@@ -83,8 +83,8 @@ function setupBox() {
   const off = setupButton(["Off", "Drive enable off"], () => ["POST", "/setup/power", { on: false }],
     "Drive On off (best possible deceleration), then enable off", () => inSetup() && isOn(), "Drive enable is off");
   return deOpenBox(gb("Setup mode", { note: "Setup mode (easy startup) moves the axis from this page without the control. Don't save to drive memory (C2200) while it is on: the drive would start in setup mode after the next power on (the app refuses it)." },
-    deStatus({ idn: "P-0-0115", bit: SETUP_BIT, label: "Setup mode", on: "On: master communication is off", off: "Off", warn: true,
-      hint: "P-0-0115 bit 11: the drive acknowledges setup mode" }),
+    deStatus({ idn: "P-0-4085", bit: SETUP_CMD_BIT, label: "Setup mode", on: "On: master communication is off", off: "Off", warn: true,
+      hint: "P-0-4085 (C4700) started = setup mode on, as DRIVE Engineering shows it. P-0-0115 bit 11 is not used: on the XCS2 it stays off until drive enable (X3, 0.11)" }),
     deOut({ label: "Axis state", idns: ["P-0-0115"], live: true, hint: "Bits 15/14 of P-0-0115",
       fn: () => { const r = ready("P-0-0115"); return r === null ? "–" : [READY[r], r === 3 ? "warn" : ""]; } }),
     tRow("Setup mode", btnRow(start, exit), "Start / exit setup mode (P-0-4085, C4700)"),
