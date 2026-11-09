@@ -255,6 +255,11 @@ function selectAxis(drv, ax, row, keepPage) {
 // one panel at a time in the work area
 function showPanel(id) {
   for (const p of ["empty", "drives-view", "page-view", "params-view"]) $(p).hidden = p !== id;
+  // the axis status bar is a full-width card at the top of each axis page and list (user 2026-11-08), not a band
+  // across the window; the drives list has none
+  const sb = $("statusbar"), onAxis = id === "page-view" || id === "params-view";
+  if (onAxis) $(id).querySelector(".toolbar").after(sb);
+  sb.classList.toggle("off-page", !onAxis);
   if (id !== "params-view") {
     S.gen += 1;                // stop list loads
     S.rows = {};

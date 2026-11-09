@@ -35,6 +35,7 @@ def main():
     par_dir = os.path.join(os.path.dirname(data_dir) if rt.in_snap else data_dir, "DRIVEConnect")
     if dl.fake:
         dl.bus.par_dir = par_dir                 # the fake export/import uses the same folder
+        web.RequestHandler.WEBDAV_DIR = par_dir  # and the page's WebDAV uploads / downloads go there
     core = Core(data_dir, log=rt.log, par_dir=par_dir, **attach(dl))
     rt.at_stop(core.stop)
     if dl.provider is not None:

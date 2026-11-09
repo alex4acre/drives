@@ -39,6 +39,10 @@ DEFAULTS = {"status_ms": 1000, "values_ms": 2000}
 SEGMENT = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
 
+class TaskFailed(RuntimeError):
+    """A DRIVE Connect task ended in state failed; the text is DRIVE Connect's."""
+
+
 class ConfigError(ValueError):
     pass
 
@@ -476,13 +480,16 @@ class Core:
         except (OSError, ValueError):
             return {}
 
+    _index_lock = threading.Lock()           # serial backups add files from several threads
+
     def _index_add(self, name, entry):
-        idx = self._index()
-        idx[name] = entry
-        os.makedirs(os.path.dirname(self.index), exist_ok=True)
-        with open(self.index + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(idx, f, indent=2)
-        os.replace(self.index + ".tmp", self.index)
+        with self._index_lock:
+            idx = self._index()
+            idx[name] = entry
+            os.makedirs(os.path.dirname(self.index), exist_ok=True)
+            with open(self.index + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(idx, f, indent=2)
+            os.replace(self.index + ".tmp", self.index)
 
     def parfiles(self) -> list:
         idx = self._index()
@@ -518,7 +525,15 @@ class Core:
     def _task(self, drive, sub, node, value, timeout_s=600.0):
         """Create a DRIVE Connect task and wait for it; progress goes into the axis's parjob."""
         ax = self.axis(drive, sub)
-        path = f"{self.axis_path(drive, sub)}/{node}"
+
+        def progress(task):
+            with ax.lock:
+                ax.parjob.update(progress=task.get("progress", 0), info=task.get("progressInfo", ""))
+        return self.run_task(f"{self.axis_path(drive, sub)}/{node}", value, progress, timeout_s, node)
+
+    def run_task(self, path, value, progress, timeout_s, what="task"):
+        """Create a DRIVE Connect task (export/import-parameter, firmware-download), call progress(task) while it runs,
+        return the finished task; TaskFailed with DRIVE Connect's text if it failed."""
         bus = self.bg_bus
         tid = bus.create(path, value)
         end = time.monotonic() + timeout_s
@@ -529,18 +544,42 @@ class Core:
             tasks = (raw or {}).get("Tasks") or [] if isinstance(raw, dict) else []
             task = next((t for t in tasks if t.get("id") == tid), None) or (tasks[-1] if len(tasks) == 1 else None)
             if task:
-                with ax.lock:
-                    ax.parjob.update(progress=task.get("progress", 0), info=task.get("progressInfo", ""))
+                progress(task)
                 if task.get("state") == "done":
                     return task
                 if task.get("state") == "failed":
                     r = task.get("result") or {}
                     more = ", ".join(f"{m.get('key')}: {m.get('value')}" for m in r.get("moreInfo") or [])
-                    raise RuntimeError(f"DRIVE Connect: {node} failed (diagnosis 0x{int(r.get('mainDiagnosisCode') or 0):08X}"
-                                       f"{', ' + more if more else ''})")
+                    raise TaskFailed(f"DRIVE Connect: {what} failed (diagnosis 0x{int(r.get('mainDiagnosisCode') or 0):08X}"
+                                     f"{', ' + more if more else ''})")
             if time.monotonic() > end:
-                raise RuntimeError(f"DRIVE Connect: {node} did not finish in {timeout_s:.0f} s")
+                raise RuntimeError(f"DRIVE Connect: {what} did not finish in {timeout_s:.0f} s")
             time.sleep(0.5)
+
+    def import_par(self, drive, sub, name, set_index, progress) -> dict:
+        """import-parameter of a file in DRIVE Connect's folder into one axis. The file goes in as a copy when it has
+        empty unit lines (parfile.import_copy). DRIVE Connect switches the axis to CM for it and leaves it there (user:
+        stays in CM). A C6704 whose refused parameters are all 7005/700A (owned by the EtherCAT master) counts as
+        loaded: {"refused": [...]} (user 2026-11-08: load all, report as warning); any other failure raises."""
+        path = f"{self.axis_path(drive, sub)}/import-parameter"
+        send, fixed = parfile.import_copy(self.par_dir, name, f"{drive}_{sub}")
+        try:
+            self.run_task(path, {"fileName": send, "setIndex": set_index}, progress, 600.0, "import-parameter")
+            refused = []
+        except TaskFailed as e:
+            refused = parfile.refused(str(e))
+            if not refused or any(r["code"] not in parfile.BUS_ERRORS for r in refused):
+                raise
+        finally:
+            if send != name:
+                try:
+                    os.remove(os.path.join(self.par_dir, send))
+                except OSError:
+                    pass
+        ax = self.axis(drive, sub)
+        with ax.lock:
+            ax.params.clear()                        # the cached values are old now
+        return {"refused": refused, "fixed_units": fixed}
 
     def _wait_file(self, path, timeout_s=10.0):
         end = time.monotonic() + timeout_s
@@ -604,11 +643,18 @@ class Core:
             raise ValueError('"set" must be 0, 1 or 2')
         self.axis_path(drive, sub)
 
-        def run():
-            self._task(drive, sub, "import-parameter", {"fileName": name, "setIndex": set_index})
-            ax = self.axis(drive, sub)
+        ax = self.axis(drive, sub)
+
+        def progress(task):
             with ax.lock:
-                ax.params.clear()                    # the cached values are old now
+                ax.parjob.update(progress=task.get("progress", 0), info=task.get("progressInfo", ""))
+
+        def run():
+            r = self.import_par(drive, sub, name, set_index, progress)
+            if r["refused"]:
+                return {"warning": f"loaded; {len(r['refused'])} parameters refused by the drive (owned by the EtherCAT "
+                                   f"master): " + ", ".join(x["idn"] for x in r["refused"]), "refused": r["refused"]}
+            return {}
         return self._start_parjob(drive, sub, {"action": "load", "file": name, "set": set_index}, run)
 
     # --- oscilloscope recordings (app data) ------------------------------------------------------------------

@@ -522,8 +522,9 @@ function openBackup() {
       : j.state === "running" ? `${what}: ${j.progress || 0} %${j.info ? " – " + j.info : ""}`
         : j.state === "done" ? `${what}: done${j.count !== undefined ? `, ${j.count} parameters` : ""} (${fmtTime(j.finished)})`
           + (j.missing && j.missing.length ? ` – not in DRIVE Connect's Backup export, so not saved: ${j.missing.join(", ")}` : "")
+          + (j.warning ? ` – ${j.warning}` : "")
           : `${what}: failed – ${j.error || ""}`;
-    progText.className = "de-out" + (j.state === "failed" ? " bad" : j.state === "done" ? (j.missing && j.missing.length ? " warn" : " good") : "");
+    progText.className = "de-out" + (j.state === "failed" ? " bad" : j.state === "done" ? (j.missing && j.missing.length || j.warning ? " warn" : " good") : "");
   }
   async function pollJob() {
     while (gen === P.gen) {

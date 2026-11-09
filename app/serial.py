@@ -1,25 +1,28 @@
 # SPDX-License-Identifier: MIT
 
-"""Serial commissioning: one job over a set of drives / axes, all through DRIVE Connect.
+"""Serial commissioning: one job over a set of drives / axes, all through DRIVE Connect, IN PARALLEL (user 2026-11-08:
+"the system can do the whole set at the same time"). Axes of the same drive run one after another, drives at once.
 
-  backup   each selected axis to its own file (export-parameter "Backup" | "All"), recorded as a SET in
-           <data>/parsets.json: {set name: {made, kind, files: [{file, drive, sub, axis, hardware, firmware}]}}
-  clone    one parameter file into every selected axis (import-parameter)
-  restore  a set back onto the axes it came from (each axis its own file; axes that are gone are skipped)
-  firmware one drive at a time, LAST DRIVE ON THE BUS FIRST (highest EtherCAT address; user 2026-11-08: a restart
-           in the middle of the line takes the drives behind it down) back to the nearest: every axis to CM, create firmware-download with the file name,
-           wait for the task, restart the drive with S-0-1350 (C6400 Device reboot, user: automatic), wait until it
-           answers again, read the new firmware. After a failure the remaining drives are skipped.
+  backup    the checked axes as a SET, each axis to its own file (export-parameter "Backup" | "All"), recorded in
+            <data>/parsets.json: {set name: {made, kind, files: [{file, drive, sub, axis, hardware, firmware}]}}.
+            (Backing up a single axis on its own is the axis's /backup, core.backup.)
+  restore   a list of {drive, sub, file}: every axis gets the file mapped to it in the page (a single file, or one
+            axis's file of a set). core.import_par: empty unit lines fixed in a copy, C6704 with only bus parameters
+            refused (7005/700A) = done with a warning. Axes stay in CM afterwards (DRIVE Connect leaves them there).
+  firmware  a list of {drive, file}: every drive to CM, all downloads at once; then, with restart "auto", every
+            downloaded drive restarts (C6400) - the commands go out LAST DRIVE ON THE BUS FIRST (highest EtherCAT
+            address; a drive restarting in the middle of the line cuts EoE to the drives behind it) and the job waits
+            until all answer again. With restart "manual" the job ends "restart needed" and /serial/restart does it.
 
 Firmware facts (DRIVE Connect manual R911417369 Ed. 04, 4.9, and the X3 at .22, DRIVE Connect 4.6.3, 2026-11-08):
   devices/drives/<drive>/firmware-download   Program, createType types/datalayer/string (the file name),
                                              readOutType program-task-all ({"Tasks": [...]} like export-parameter)
-  only *.fwa / *.ibf; the file must be in DRIVE Connect's folder of the active configuration; ctrlX DRIVE must be in
-  CM (IndraDrive PM); a running download can't be stopped; no parameter import/export on that drive meanwhile
-  (DL_FAILED); the drive must be restarted afterwards.
+  only *.fwa / *.ibf; the file must be in DRIVE Connect's folder of the active configuration (the page uploads it
+  there over the ctrlX solutions WebDAV share, user: ctrlX standard processes); ctrlX DRIVE must be in CM; a running
+  download can't be stopped; no parameter import/export on that drive meanwhile (DL_FAILED); restart afterwards.
   S-0-1350 C6400 needs drive enable off and standstill (functions manual 7.3).
-NOT YET SEEN ON A DEVICE: the firmware-download task states and duration, C6400 over DRIVE Connect (the connection
-drops during the restart, so the command's acknowledgment is not awaited), the firmware text after the restart.
+NOT YET SEEN ON A DEVICE: parallel imports / downloads, the firmware-download task states and duration, C6400 over
+DRIVE Connect (the connection drops during the restart, so the command's acknowledgment is not awaited).
 """
 
 import json
@@ -27,6 +30,7 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from app import drive as d
 from app import parfile
@@ -36,13 +40,18 @@ FIRMWARE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,120}\.(fwa|ibf)$", re.IGNO
 REBOOT = "S-0-1350.0.0"            # Device reboot: C6400
 FW_VERSION = "S-0-0030.0.0"        # Manufacturer version (firmware)
 SET_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,40}$")
-MAX_FIRMWARE = 160 * 1024 * 1024
 
 
 def firmware_name(name):
     if not isinstance(name, str) or not FIRMWARE.match(name) or ".." in name:
         raise ValueError("firmware file: a *.fwa or *.ibf name (letters, digits, '.', '_', '-', spaces), no folders")
     return name
+
+
+def _set_index(v):
+    if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 2:
+        raise ValueError('"set" must be 0, 1 or 2')
+    return v
 
 
 class SerialJob:
@@ -87,8 +96,24 @@ class SerialJob:
         with self.lock:
             items = self.job["items"]
             bad = sum(1 for it in items if it["state"] in ("failed", "skipped"))
+            warn = sum(1 for it in items if it.get("warning"))
             self.job.update(state="failed" if bad or self.job.get("error") else "done", finished=time.time(),
-                            failed=bad)
+                            failed=bad, warnings=warn)
+
+    @staticmethod
+    def _per_drive(items, one):
+        """Run one(i, item) for every item: drives at the same time, the axes of one drive one after another."""
+        groups = {}
+        for i, it in enumerate(items):
+            groups.setdefault(it["drive"], []).append(i)
+
+        def run_group(idx):
+            for i in idx:
+                one(i, items[i])
+        if not groups:
+            return
+        with ThreadPoolExecutor(max_workers=min(15, len(groups)), thread_name_prefix="serial") as ex:
+            list(ex.map(run_group, groups.values()))
 
     # --- targets ------------------------------------------------------------------------------------------------
 
@@ -103,45 +128,15 @@ class SerialJob:
             out.append({"drive": t["drive"], "sub": t["sub"], "label": str(t.get("label") or "")})
         return out
 
-    def _drives(self, drives):
-        if not isinstance(drives, list) or not drives:
-            raise ValueError('"drives": a list of drive names is needed')
-        out = []
-        for name in drives:
-            self.core.axis_path(name, "subdevice-0")
-            out.append({"drive": name, "label": name})
-        return out
-
     def _busy(self, drive, sub):
         ax = self.core.axis(drive, sub)
         with ax.lock:
             if ax.parjob.get("state") == "running":
                 raise RuntimeError(f"a {ax.parjob.get('action')} of this axis is running")
 
-    # --- DRIVE Connect tasks --------------------------------------------------------------------------------
-
-    def _task(self, path, value, i, timeout_s):
-        bus = self.core.bg_bus
-        tid = bus.create(path, value)
-        end = time.monotonic() + timeout_s
-        while True:
-            if self.core._stop.is_set():
-                raise RuntimeError("the app is stopping")
-            raw = bus.read(path)
-            tasks = ((raw or {}).get("Tasks") or []) if isinstance(raw, dict) else []
-            task = next((t for t in tasks if t.get("id") == tid), None) or (tasks[-1] if len(tasks) == 1 else None)
-            if task:
-                self._item(i, progress=task.get("progress", 0), info=task.get("progressInfo", "") or task.get("state", ""))
-                if task.get("state") == "done":
-                    return task
-                if task.get("state") == "failed":
-                    r = task.get("result") or {}
-                    more = ", ".join(f"{m.get('key')}: {m.get('value')}" for m in r.get("moreInfo") or [])
-                    raise RuntimeError(f"DRIVE Connect: failed (diagnosis 0x{int(r.get('mainDiagnosisCode') or 0):08X}"
-                                       f"{', ' + more if more else ''})")
-            if time.monotonic() > end:
-                raise RuntimeError(f"DRIVE Connect: not finished in {timeout_s:.0f} s")
-            time.sleep(0.5)
+    def _progress(self, i):
+        return lambda task: self._item(i, progress=task.get("progress", 0),
+                                       info=task.get("progressInfo", "") or task.get("state", ""))
 
     # --- parameter sets ---------------------------------------------------------------------------------------
 
@@ -173,30 +168,34 @@ class SerialJob:
             it["file"] = parfile.file_name(f"{name}_{it['drive']}_{it['sub']}")
             if os.path.exists(os.path.join(self.core.par_dir, it["file"])):
                 raise ValueError(f"{it['file']} exists already in DRIVE Connect's folder: choose another set name")
+        files = [None] * len(items)
+
+        def one(i, it):
+            self._item(i, state="running", info="export")
+            try:
+                self._busy(it["drive"], it["sub"])
+                self.core.run_task(f"{self.core.axis_path(it['drive'], it['sub'])}/export-parameter",
+                                   {"fileName": it["file"], "backupType": "Backup" if kind == "backup" else "All"},
+                                   self._progress(i), 600.0, "export-parameter")
+                self.core._wait_file(os.path.join(self.core.par_dir, it["file"]))
+                count = parfile.summary(os.path.join(self.core.par_dir, it["file"])).get("count")
+                self.core._index_add(it["file"], {"kind": kind, "drive": it["drive"], "sub": it["sub"],
+                                                  "made": time.time(), "set": name})
+                files[i] = dict(info.get((it["drive"], it["sub"]), {}), file=it["file"], drive=it["drive"],
+                                sub=it["sub"], axis=it["label"], count=count)
+                self._item(i, state="done", progress=100, info=f"{count} parameters")
+            except Exception as e:             # the other axes still run
+                self._item(i, state="failed", error=str(e), info="")
 
         def run():
-            files = []
-            for i, it in enumerate(items):
-                self._item(i, state="running", info="export")
-                try:
-                    self._busy(it["drive"], it["sub"])
-                    self._task(f"{self.core.axis_path(it['drive'], it['sub'])}/export-parameter",
-                               {"fileName": it["file"], "backupType": "Backup" if kind == "backup" else "All"}, i, 600.0)
-                    self.core._wait_file(os.path.join(self.core.par_dir, it["file"]))
-                    count = parfile.summary(os.path.join(self.core.par_dir, it["file"])).get("count")
-                    self.core._index_add(it["file"], {"kind": kind, "drive": it["drive"], "sub": it["sub"],
-                                                      "made": time.time(), "set": name})
-                    files.append(dict(info.get((it["drive"], it["sub"]), {}), file=it["file"], drive=it["drive"],
-                                      sub=it["sub"], axis=it["label"], count=count))
-                    self._item(i, state="done", progress=100, info=f"{count} parameters")
-                except Exception as e:             # the next axis still runs
-                    self._item(i, state="failed", error=str(e), info="")
-            if files:
-                self._save_set(name, {"made": time.time(), "kind": kind, "files": files})
+            self._per_drive(items, one)
+            done = [f for f in files if f]
+            if done:
+                self._save_set(name, {"made": time.time(), "kind": kind, "files": done})
         return self._start("backup", items, run, {"set": name})
 
     def _axis_info(self, token):
-        """hardware / firmware per axis from DRIVE Connect (kept in the set: a restore can warn about a different drive)."""
+        """hardware / firmware per axis from DRIVE Connect (kept in the set)."""
         out = {}
         try:
             for drv in self.core.drives(token):
@@ -206,54 +205,41 @@ class SerialJob:
             pass
         return out
 
-    def _load_all(self, items, set_index):
-        for i, it in enumerate(items):
+    def restore(self, token, targets, set_index=0) -> dict:
+        """targets = [{drive, sub, label, file}]: each axis gets its own mapped file, all at once."""
+        set_index = _set_index(set_index)
+        if not isinstance(targets, list) or not targets:
+            raise ValueError('"items": map a parameter file to at least one axis')
+        items = []
+        for t in self._axes(targets):
+            src = next(x for x in targets if x.get("drive") == t["drive"] and x.get("sub") == t["sub"])
+            t["file"] = parfile.file_name(src.get("file") or "")
+            if not os.path.isfile(os.path.join(self.core.par_dir, t["file"])):
+                raise ValueError(f"{t['file']} is not in DRIVE Connect's folder")
+            items.append(t)
+        if len({(t["drive"], t["sub"]) for t in items}) != len(items):
+            raise ValueError("an axis is listed twice")
+        present = self._axis_info(token)
+        for it in items:
+            if present and (it["drive"], it["sub"]) not in present:
+                it.update(state="skipped", info="axis not found in DRIVE Connect")
+
+        def one(i, it):
             if it.get("state") == "skipped":
-                continue
+                return
             self._item(i, state="running", info="import")
             try:
-                if not os.path.isfile(os.path.join(self.core.par_dir, it["file"])):
-                    raise RuntimeError(f"{it['file']} is not in DRIVE Connect's folder")
                 self._busy(it["drive"], it["sub"])
-                self._task(f"{self.core.axis_path(it['drive'], it['sub'])}/import-parameter",
-                           {"fileName": it["file"], "setIndex": set_index}, i, 600.0)
-                ax = self.core.axis(it["drive"], it["sub"])
-                with ax.lock:
-                    ax.params.clear()
-                self._item(i, state="done", progress=100, info="loaded")
+                r = self.core.import_par(it["drive"], it["sub"], it["file"], set_index, self._progress(i))
+                if r["refused"]:
+                    self._item(i, state="done", progress=100, refused=r["refused"],
+                               warning=f"loaded; {len(r['refused'])} refused (EtherCAT master's): "
+                                       + ", ".join(x["idn"] for x in r["refused"]), info="loaded with warnings")
+                else:
+                    self._item(i, state="done", progress=100, info="loaded")
             except Exception as e:
                 self._item(i, state="failed", error=str(e), info="")
-
-    def clone(self, token, targets, file, set_index=0) -> dict:
-        """One parameter file into every selected axis."""
-        file = parfile.file_name(file)
-        if not os.path.isfile(os.path.join(self.core.par_dir, file)):
-            raise ValueError(f"{file} is not in DRIVE Connect's folder")
-        if isinstance(set_index, bool) or not isinstance(set_index, int) or not 0 <= set_index <= 2:
-            raise ValueError('"set" must be 0, 1 or 2')
-        items = [dict(it, file=file) for it in self._axes(targets)]
-        return self._start("clone", items, lambda: self._load_all(items, set_index), {"file": file})
-
-    def restore(self, token, name, set_index=0) -> dict:
-        """A saved set back onto the axes it came from; axes DRIVE Connect doesn't list any more are skipped."""
-        entry = self.sets().get(name)
-        if not entry:
-            raise ValueError(f"no parameter set {name!r}")
-        if isinstance(set_index, bool) or not isinstance(set_index, int) or not 0 <= set_index <= 2:
-            raise ValueError('"set" must be 0, 1 or 2')
-        present = self._axis_info(token)
-        items = []
-        for f in entry.get("files") or []:
-            it = {"drive": f["drive"], "sub": f["sub"], "label": f.get("axis", ""), "file": f["file"]}
-            now = present.get((f["drive"], f["sub"]))
-            if now is None:
-                it.update(state="skipped", info="axis not found in DRIVE Connect")
-            elif f.get("hardware") and now.get("hardware") and now["hardware"] != f["hardware"]:
-                it.update(state="skipped", info=f"other hardware now ({now['hardware']}, the file is for {f['hardware']})")
-            items.append(it)
-        if not items:
-            raise ValueError(f"the set {name!r} has no files")
-        return self._start("restore", items, lambda: self._load_all(items, set_index), {"set": name})
+        return self._start("restore", items, lambda: self._per_drive(items, one), {"set": set_index})
 
     # --- firmware ---------------------------------------------------------------------------------------------
 
@@ -270,21 +256,6 @@ class SerialJob:
                 out.append({"name": n, "size": st.st_size, "modified": st.st_mtime})
         return sorted(out, key=lambda x: -x["modified"])
 
-    def upload_firmware(self, name, data: bytes) -> dict:
-        name = firmware_name(name)
-        if not data:
-            raise ValueError("the file is empty")
-        if len(data) > MAX_FIRMWARE:
-            raise ValueError("the file is too large")
-        path = os.path.join(self.core.par_dir, name)
-        if os.path.exists(path):
-            raise ValueError(f"{name} is in DRIVE Connect's folder already")
-        os.makedirs(self.core.par_dir, exist_ok=True)
-        with open(path + ".part", "wb") as f:
-            f.write(data)
-        os.replace(path + ".part", path)
-        return {"name": name, "size": len(data)}
-
     def _subs(self, drive):
         with self.core.bus.session(""):
             return sorted(self.core.bus.browse(f"devices/drives/{drive}/subdevices"))
@@ -293,30 +264,58 @@ class SerialJob:
         p = self.core.read_params(token, drive, "subdevice-0", [FW_VERSION])[0]
         return "" if "error" in p else str(p["value"]).strip()
 
-    def firmware(self, token, drives, file) -> dict:
-        file = firmware_name(file)
-        if not os.path.isfile(os.path.join(self.core.par_dir, file)):
-            raise ValueError(f"{file} is not in DRIVE Connect's folder: upload it first")
-        items = self.bus_order(token, self._drives(drives))
+    def firmware(self, token, targets, restart="auto") -> dict:
+        """targets = [{drive, file}]; restart "auto" (after all downloads) or "manual" (/serial/restart)."""
+        if restart not in ("auto", "manual"):
+            raise ValueError('"restart" must be "auto" or "manual"')
+        if not isinstance(targets, list) or not targets:
+            raise ValueError('"items": a firmware file for at least one drive is needed')
+        items = []
+        for t in targets:
+            if not isinstance(t, dict):
+                raise ValueError('"items": a list of {"drive", "file"}')
+            self.core.axis_path(t.get("drive"), "subdevice-0")
+            f = firmware_name(t.get("file"))
+            if not os.path.isfile(os.path.join(self.core.par_dir, f)):
+                raise ValueError(f"{f} is not in DRIVE Connect's folder: upload it first")
+            items.append({"drive": t["drive"], "label": str(t.get("label") or t["drive"]), "file": f})
+        if len({it["drive"] for it in items}) != len(items):
+            raise ValueError("a drive is listed twice")
+        items = self.bus_order(token, items)
+
+        def one(i, it):
+            self._item(i, state="running", info="checking")
+            try:
+                self._download_one(token, it["drive"], it["file"], i)
+            except Exception as e:                  # the other drives go on (parallel)
+                self._item(i, state="failed", error=str(e), info="")
 
         def run():
-            for i, it in enumerate(items):
-                if self.job.get("stop_rest"):
-                    self._item(i, state="skipped", info="skipped after the failure before")
-                    continue
-                self._item(i, state="running", info="checking")
-                try:
-                    self._firmware_one(token, it["drive"], file, i)
-                except Exception as e:
-                    self._item(i, state="failed", error=str(e), info="")
-                    with self.lock:
-                        self.job["stop_rest"] = True        # one drive at a time; the rest is skipped (user)
-        return self._start("firmware", items, run, {"file": file})
+            self._per_drive(items, one)
+            ready = [i for i, it in enumerate(items) if it.get("downloaded")]
+            if restart == "auto":
+                self._restart(token, ready)
+            else:
+                with self.lock:
+                    self.job["restart_pending"] = [items[i]["drive"] for i in ready]
+        return self._start("firmware", items, run, {"restart": restart})
+
+    def restart(self, token, drives) -> dict:
+        """C6400 for drives whose firmware was downloaded (manual restart)."""
+        if not isinstance(drives, list) or not drives:
+            raise ValueError('"drives": a list of drive names is needed')
+        items = []
+        for name in drives:
+            self.core.axis_path(name, "subdevice-0")
+            items.append({"drive": name, "label": name, "downloaded": True})
+        items = self.bus_order(token, items)
+        for it in items:
+            it["before"] = ""
+        return self._start("restart", items, lambda: self._restart(token, list(range(len(items)))))
 
     def bus_order(self, token, items):
-        """Last drive on the EtherCAT line first, back to the one next to the controller (user 2026-11-08): a drive
-        restarting in the middle of the line cuts EoE to every drive behind it. Order = EtherCAT address (DRIVE
-        Connect's ec-addr, e.g. 1008, 1009) high to low; drives without an address come last."""
+        """Last drive on the EtherCAT line first (user 2026-11-08): order = EtherCAT address (DRIVE Connect's ec-addr,
+        e.g. 1008, 1009) high to low; drives without an address come last."""
         addr = {}
         try:
             for drv in self.core.drives(token):
@@ -328,13 +327,12 @@ class SerialJob:
         for it in items:
             it["ethercat"] = addr.get(it["drive"])
             if it["ethercat"] is None:
-                it["info"] = "EtherCAT address unknown: done last"
+                it["info"] = "EtherCAT address unknown: restarted last"
         return sorted(items, key=lambda it: (it["ethercat"] is None, -(it["ethercat"] or 0)))
 
-    def _firmware_one(self, token, drive, file, i):
+    def _download_one(self, token, drive, file, i):
         subs = self._subs(drive)
-        before = self._version(token, drive)
-        self._item(i, before=before)
+        self._item(i, before=self._version(token, drive))
         for sub in subs:
             st = self.core.status(token, drive, sub)
             if st["state"] in ("AF", "AH"):
@@ -350,34 +348,61 @@ class SerialJob:
                     raise RuntimeError(f"{sub}: CM not reached ({r['result']}"
                                        f"{', ' + r['diagnosis'].get('number', '') if r['diagnosis'].get('number') else ''})")
         self._item(i, info="downloading")
-        self._task(f"devices/drives/{drive}/firmware-download", file, i, self.TASK_S)
-        self._item(i, info="restarting (C6400)", progress=100)
-        path = self.core.param_path(drive, "subdevice-0", REBOOT)
-        try:
-            with self.core.bus.session(token):
-                raw = self.core.bus.read(path)
-                shown = raw.get("data") if isinstance(raw, dict) else raw
-                self.core.bus.write(path + "/data", [d.format_like(shown, d.CMD_START)])
-        except BusError as e:                                # the connection may drop at once
-            self.core.log(f"firmware {drive}: C6400 write: {e}")
-        time.sleep(2.0)
-        end = time.monotonic() + self.BACK_S
-        after, down = "", False
-        while time.monotonic() < end and not self.core._stop.is_set():
+        self.core.run_task(f"devices/drives/{drive}/firmware-download", file, self._progress(i), self.TASK_S,
+                           "firmware-download")
+        self._item(i, progress=100, downloaded=True, info="downloaded: restart needed")
+        with self.lock:
+            self.job["items"][i]["state"] = "downloaded"
+
+    def _restart(self, token, idx):
+        """C6400 to every drive in idx (already in bus order: last on the line first), then wait for all of them."""
+        if not idx:
+            return
+        for i in idx:                                       # the commands first, quickly, outermost drive first
+            drive = self.job["items"][i]["drive"]
+            if not self.job["items"][i].get("before"):
+                try:
+                    self._item(i, before=self._version(token, drive))
+                except BusError:
+                    pass
+            self._item(i, state="running", info="restarting (C6400)")
+            path = self.core.param_path(drive, "subdevice-0", REBOOT)
             try:
-                after = self._version(token, drive)
+                with self.core.bus.session(token):
+                    raw = self.core.bus.read(path)
+                    shown = raw.get("data") if isinstance(raw, dict) else raw
+                    self.core.bus.write(path + "/data", [d.format_like(shown, d.CMD_START)])
+            except BusError as e:                            # the connection may drop at once
+                self.core.log(f"restart {drive}: C6400 write: {e}")
+        time.sleep(2.0)
+
+        def wait(i):
+            it = self.status()["items"][i]
+            drive, before = it["drive"], it.get("before", "")
+            end = time.monotonic() + self.BACK_S
+            after, down = "", False
+            while time.monotonic() < end and not self.core._stop.is_set():
+                try:
+                    after = self._version(token, drive)
+                except BusError:
+                    after = ""
+                down = down or not after
+                if after and (down or (before and after != before)):   # back after the restart
+                    break
+                after = after if down else ""
+                time.sleep(2.0)
+            try:
+                for sub in self._subs(drive):
+                    ax = self.core.axis(drive, sub)
+                    with ax.lock:
+                        ax.params.clear()
+                        ax.idns = None
             except BusError:
-                after = ""
-            down = down or not after
-            if after and (down or after != before):      # back after the restart (an answer before it doesn't count)
-                break
-            after = after if down else ""
-            time.sleep(2.0)
-        for sub in subs:
-            ax = self.core.axis(drive, sub)
-            with ax.lock:
-                ax.params.clear()
-                ax.idns = None
-        if not after:
-            raise RuntimeError(f"downloaded, but the drive did not answer within {self.BACK_S:.0f} s after the restart")
-        self._item(i, state="done", after=after, info=f"{before or '?'} → {after}")
+                pass
+            if not after:
+                self._item(i, state="failed", info="",
+                           error=f"no answer within {self.BACK_S:.0f} s after the restart")
+            else:
+                self._item(i, state="done", after=after, info=f"{before or '?'} → {after}")
+        with ThreadPoolExecutor(max_workers=min(15, len(idx)), thread_name_prefix="restart") as ex:
+            list(ex.map(wait, idx))

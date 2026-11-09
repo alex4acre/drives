@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 
-"""Serial commissioning (backup sets, clone, restore, firmware one drive at a time with restart) and the brake check,
+"""Serial commissioning (backup sets, restore by mapping, firmware in parallel with restart) and the brake check,
 against the simulated ctrlX:  python3 -m unittest -q"""
 
 import os
@@ -46,32 +46,81 @@ class SerialTest(unittest.TestCase):
         st = self.wait()
         self.assertEqual(st["state"], "done", st)
         files = self.serial.sets()["line1"]["files"]
-        self.assertEqual([f["file"] for f in files], ["line1_XCS-7260109033456_subdevice-0.par", "line1_XMD-7260207098639_subdevice-0.par"])
-        self.assertEqual(files[0]["hardware"], "XCS2-W0007")
+        self.assertEqual(sorted(f["file"] for f in files), ["line1_XCS-7260109033456_subdevice-0.par", "line1_XMD-7260207098639_subdevice-0.par"])
+        self.assertIn("XCS2-W0007", [f["hardware"] for f in files])
         for f in files:
             self.assertTrue(os.path.isfile(os.path.join(self.bus.par_dir, f["file"])))
         with self.assertRaisesRegex(ValueError, "exists already"):
             self.serial.backup("", AXES, "line1")
-        self.serial.restore("", "line1")
+        self.bus.import_refuse = {}
+        self.serial.restore("", [dict(a, file=f"line1_{a['drive']}_{a['sub']}.par") for a in AXES])
         st = self.wait()
         self.assertEqual(st["state"], "done", st)
-        self.assertEqual([it["file"] for it in st["items"]], [f["file"] for f in files])
+        self.assertEqual([it["info"] for it in st["items"]], ["loaded", "loaded"])
+        self.assertEqual(self.bus.drives[XMD]["axes"]["subdevice-0"].mode, "CM")       # stays in CM (user)
+
+    def test_backup_runs_in_parallel(self):
+        self.bus.task_s = 1.0
+        t = time.monotonic()
+        self.serial.backup("", AXES, "par")
+        self.assertEqual(self.wait()["state"], "done")
+        self.assertLess(time.monotonic() - t, 2.6)             # two drives, 1 s each + polling: not one after the other
+
+    def test_restore_bus_parameters_refused_is_a_warning(self):
+        self.serial.backup("", AXES[1:], "w")
+        self.wait()
+        self.serial.restore("", [dict(AXES[1], file=f"w_{XMD}_subdevice-0.par")])
+        st = self.wait()
+        self.assertEqual(st["state"], "done", st)
+        it = st["items"][0]
+        self.assertEqual([r["idn"] for r in it["refused"]], ["P-0-0004.0.0"])
+        self.assertIn("1 refused", it["warning"])
+        self.assertEqual(st["warnings"], 1)
+
+    def test_restore_other_errors_fail(self):
+        self.serial.backup("", AXES[1:], "e")
+        self.wait()
+        self.bus.import_refuse = {"P-0-0004.0.0": "7008 (invalid data)"}
+        self.serial.restore("", [dict(AXES[1], file=f"e_{XMD}_subdevice-0.par")])
+        st = self.wait()
+        self.assertEqual(st["items"][0]["state"], "failed")
+        self.assertIn("7008", st["items"][0]["error"])
+
+    def test_restore_fixes_empty_unit_lines_in_a_copy(self):
+        self.serial.backup("", AXES[1:], "u")
+        self.wait()
+        name = f"u_{XMD}_subdevice-0.par"
+        path = os.path.join(self.bus.par_dir, name)
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        recs = text.split("\n|\n")
+        lines = recs[3].split("\n")
+        lines[3] = ""                                            # as DRIVE Connect exports P-0-1311..
+        recs[3] = "\n".join(lines)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n|\n".join(recs))
+        self.bus.import_refuse = {}
+        self.serial.restore("", [dict(AXES[1], file=name)])
+        st = self.wait()
+        self.assertEqual(st["state"], "done", st)
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "\n|\n".join(recs))     # the original is untouched
+        self.assertEqual([n for n in os.listdir(self.bus.par_dir) if n.startswith("_de-import")], [])   # copy gone
+        self.assertNotIn("_de-import", str([f["name"] for f in self.core.parfiles()]))
 
     def test_restore_skips_missing_axis(self):
         self.serial.backup("", AXES, "s2")
         self.wait()
         del self.bus.drives[XMD]
-        self.serial.restore("", "s2")
+        self.serial.restore("", [dict(a, file=f"s2_{a['drive']}_{a['sub']}.par") for a in AXES])
         st = self.wait()
         self.assertEqual([it["state"] for it in st["items"]], ["done", "skipped"])
 
-    def test_clone(self):
-        self.serial.backup("", AXES[:1], "src")
-        self.wait()
-        self.serial.clone("", AXES, "src_XCS-7260109033456_subdevice-0.par")
-        st = self.wait()
-        self.assertEqual(st["state"], "done", st)
-        self.assertEqual(len(st["items"]), 2)
+    def test_restore_checks(self):
+        with self.assertRaisesRegex(ValueError, "not in DRIVE Connect"):
+            self.serial.restore("", [dict(AXES[0], file="nothere.par")])
+        with self.assertRaises(ValueError):
+            self.serial.restore("", [])
 
     def test_one_job_at_a_time(self):
         self.bus.task_s = 2.0
@@ -80,52 +129,69 @@ class SerialTest(unittest.TestCase):
             self.serial.backup("", AXES, "b")
         self.wait()
 
-    def upload(self, name="FWA-XD1-AXS-V-0612N-NN-00.fwa"):
-        return self.serial.upload_firmware(name, b"firmware" * 100)
+    FW = "FWA-XD1-AXS-V-0612N-NN-00.fwa"
 
-    def test_firmware_upload_rules(self):
-        self.upload()
-        self.assertEqual(self.serial.firmware_files()[0]["name"], "FWA-XD1-AXS-V-0612N-NN-00.fwa")
-        with self.assertRaisesRegex(ValueError, "already"):
-            self.upload()
-        for bad in ("x.bin", "../x.fwa", "a/b.fwa"):
-            with self.assertRaises(ValueError):
-                self.serial.upload_firmware(bad, b"x")
+    def upload(self, name=FW):
+        os.makedirs(self.bus.par_dir, exist_ok=True)
+        with open(os.path.join(self.bus.par_dir, name), "wb") as f:     # the page puts it there over WebDAV
+            f.write(b"firmware" * 100)
 
-    def test_firmware_refused_while_enabled(self):
+    def test_firmware_files_listed(self):
         self.upload()
-        self.serial.firmware("", [XCS[0]], "FWA-XD1-AXS-V-0612N-NN-00.fwa")     # XCS is AF
+        self.assertEqual(self.serial.firmware_files()[0]["name"], self.FW)
+        with self.assertRaises(ValueError):
+            self.serial.firmware("", [{"drive": XMD, "file": "x.bin"}])
+
+    def test_firmware_refused_while_enabled_others_go_on(self):
+        self.upload()
+        self.serial.firmware("", [{"drive": XCS[0], "file": self.FW}, {"drive": XMD, "file": self.FW}])   # XCS is AF
         st = self.wait()
-        self.assertEqual(st["items"][0]["state"], "failed")
-        self.assertIn("drive enable", st["items"][0]["error"])
+        by = {it["drive"]: it for it in st["items"]}
+        self.assertEqual(by[XCS[0]]["state"], "failed")
+        self.assertIn("drive enable", by[XCS[0]]["error"])
+        self.assertEqual(by[XMD]["state"], "done")
+        self.assertEqual(by[XMD]["after"], "FWA-XD1-AXS-V-0612N-NN-00")
 
-    def test_firmware_cm_download_restart(self):
+    def test_firmware_cm_download_auto_restart(self):
         self.upload()
         ax0 = self.bus.drives[XMD]["axes"]["subdevice-0"]
-        self.serial.firmware("", [XMD], "FWA-XD1-AXS-V-0612N-NN-00.fwa")
+        self.serial.firmware("", [{"drive": XMD, "file": self.FW}])
         st = self.wait()
         self.assertEqual(st["state"], "done", st)
-        it = st["items"][0]
-        self.assertEqual(it["after"], "FWA-XD1-AXS-V-0612N-NN-00")
+        self.assertEqual(st["items"][0]["after"], "FWA-XD1-AXS-V-0612N-NN-00")
         self.assertEqual(ax0.mode, "OM")                       # booted again
         self.assertEqual(ax0.props["fw"], "AXS-V-0612")
 
-    def test_firmware_last_drive_on_the_bus_first(self):
+    def test_firmware_manual_restart(self):
         self.upload()
-        self.serial.firmware("", [XCS[0], XMD], "FWA-XD1-AXS-V-0612N-NN-00.fwa")
+        self.serial.firmware("", [{"drive": XMD, "file": self.FW}], restart="manual")
         st = self.wait()
-        # XMD is at EtherCAT address 1009, XCS at 1008: XMD first (and done), then XCS (AF: refused)
-        self.assertEqual([(it["drive"], it["ethercat"]) for it in st["items"]], [(XMD, 1009), (XCS[0], 1008)])
-        self.assertEqual([it["state"] for it in st["items"]], ["done", "failed"])
+        self.assertEqual(st["state"], "done", st)
+        self.assertEqual(st["items"][0]["state"], "downloaded")
+        self.assertEqual(st["restart_pending"], [XMD])
+        self.assertEqual(self.bus.drives[XMD]["axes"]["subdevice-0"].mode, "CM")    # not restarted yet
+        self.serial.restart("", [XMD])
+        st = self.wait()
+        self.assertEqual(st["action"], "restart")
+        self.assertEqual(st["items"][0]["state"], "done", st)
+        self.assertEqual(st["items"][0]["after"], "FWA-XD1-AXS-V-0612N-NN-00")
 
-    def test_firmware_rest_skipped_after_failure(self):
-        self.upload()
-        for ax in self.bus.drives[XMD]["axes"].values():
-            ax.props["ec-addr"] = "1001"                                         # XCS (AF) is now further out
-        self.serial.firmware("", [XMD, XCS[0]], "FWA-XD1-AXS-V-0612N-NN-00.fwa")
+    def test_restart_last_drive_on_the_bus_first(self):
+        order = []
+        real = self.bus.write
+
+        def spy(address, value):
+            if "S-0-1350" in address:
+                order.append(address.split("/")[2])
+            return real(address, value)
+        self.bus.write = spy
+        for ax in self.bus.drives[XCS[0]]["axes"].values():
+            ax.state = "Ab"
+        self.serial.restart("", [XCS[0], XMD])
         st = self.wait()
-        self.assertEqual([it["drive"] for it in st["items"]], [XCS[0], XMD])
-        self.assertEqual([it["state"] for it in st["items"]], ["failed", "skipped"])
+        # XMD is at EtherCAT address 1009, XCS at 1008: XMD's C6400 goes out first
+        self.assertEqual([(it["drive"], it["ethercat"]) for it in st["items"]], [(XMD, 1009), (XCS[0], 1008)])
+        self.assertEqual(order[:2], [XMD, XCS[0]])
 
     def test_brake_check_needs_enable(self):
         r = self.core.run_command("", XMD, "subdevice-0", "P-0-0541")        # bb

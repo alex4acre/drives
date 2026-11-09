@@ -30,17 +30,20 @@ static files and the active configuration's load/save hooks: app/framework/web.p
   POST /axes/<drive>/<sub>/autotune/undo          write the values from before the last autotune back
   GET  /serial                                    serial commissioning: the running / last job
   GET  /parsets                                   parameter sets made by serial backups
-  POST /serial/backup                             {"axes": [{drive, sub, label}], "name", "kind": backup|all}
-  POST /serial/clone                              {"axes": [...], "file", "set": 0..2} one file into every axis
-  POST /serial/restore                            {"name", "set": 0..2} a set back onto its own axes
-  GET  /firmware-files, PUT /firmware-files/<n>   *.fwa / *.ibf in DRIVE Connect's folder; PUT = upload (raw body)
-  POST /serial/firmware                           {"drives": [...], "file"} one drive at a time, restart with C6400
+  POST /serial/backup                             {"axes": [{drive, sub, label}], "name", "kind": backup|all} as a set
+  POST /serial/restore                            {"items": [{drive, sub, label, file}], "set": 0..2} all at once
+  GET  /firmware-files                            *.fwa / *.ibf in DRIVE Connect's folder (uploads: ctrlX WebDAV)
+  POST /serial/firmware                           {"items": [{drive, file}], "restart": auto|manual} all at once
+  POST /serial/restart                            {"drives": [...]} C6400 after a manual-restart download
   GET  /recordings, POST /recordings              saved oscilloscope recordings (app data)
   GET  /recordings/<name>
   GET  /scope, POST /scope, DELETE /scope         multi-axis oscilloscope: state / start (app/scope.py validate) / stop
   POST /scope/trigger                             "Trigger now" of a recording with the manual trigger
   GET  /scope/recording                           the last finished recording (version 2, aligned on the lead's trigger)
 """
+
+import os
+from urllib.parse import unquote, urlparse
 
 import app
 from app import drive
@@ -89,11 +92,10 @@ class RequestHandler(ApiHandler):
         ("GET", r"/serial", "get_serial"),
         ("GET", r"/parsets", "get_parsets"),
         ("POST", r"/serial/backup", "post_serial_backup"),
-        ("POST", r"/serial/clone", "post_serial_clone"),
         ("POST", r"/serial/restore", "post_serial_restore"),
         ("GET", r"/firmware-files", "get_firmware_files"),
-        ("PUT", r"/firmware-files/([^/]+)", "put_firmware_file"),
         ("POST", r"/serial/firmware", "post_serial_firmware"),
+        ("POST", r"/serial/restart", "post_serial_restart"),
         ("GET", r"/recordings", "get_recordings"),
         ("POST", r"/recordings", "post_recording"),
         ("GET", r"/recordings/([^/]+)", "get_recording"),
@@ -103,6 +105,35 @@ class RequestHandler(ApiHandler):
         ("POST", r"/scope/trigger", "post_scope_trigger"),
         ("GET", r"/scope/recording", "get_scope_recording"),
     ]
+
+    # The page uploads / downloads parameter and firmware files over the ctrlX solutions WebDAV share (user: ctrlX
+    # standard processes): /solutions/webdav/appdata/DRIVEConnect/<file>. With the simulated ctrlX (WEBDAV_DIR set by
+    # main) this server answers GET and PUT on that path itself; on a ctrlX the proxy sends it to the solutions service.
+    WEBDAV = "/solutions/webdav/appdata/DRIVEConnect/"
+    WEBDAV_DIR = None
+
+    def dispatch(self, method: str):
+        path = urlparse(self.path).path
+        if self.WEBDAV_DIR and path.startswith(self.WEBDAV) and method in ("GET", "PUT"):
+            return self.fake_webdav(method, unquote(path[len(self.WEBDAV):]))
+        return super().dispatch(method)
+
+    def fake_webdav(self, method, name):
+        self._body_read = False
+        if not name or "/" in name or name.startswith("."):
+            return self.send_bytes(404, b"not found", "text/plain")
+        p = os.path.join(self.WEBDAV_DIR, name)
+        if method == "PUT":
+            data = self.read_body(200 * 1024 * 1024)
+            os.makedirs(self.WEBDAV_DIR, exist_ok=True)
+            existed = os.path.exists(p)
+            with open(p, "wb") as f:
+                f.write(data)
+            return self.send_bytes(204 if existed else 201, b"", "text/plain")
+        if not os.path.isfile(p):
+            return self.send_bytes(404, b"not found", "text/plain")
+        with open(p, "rb") as f:
+            return self.send_bytes(200, f.read(), "application/octet-stream")
 
     def get_state(self):
         self.send_json(200, core.state())
@@ -222,25 +253,19 @@ class RequestHandler(ApiHandler):
         b = self.read_json()
         self.send_json(202, core.serial.backup(self.token(), b.get("axes"), b.get("name", ""), b.get("kind", "backup")))
 
-    def post_serial_clone(self):
-        b = self.read_json()
-        self.send_json(202, core.serial.clone(self.token(), b.get("axes"), b.get("file", ""), b.get("set", 0)))
-
     def post_serial_restore(self):
         b = self.read_json()
-        self.send_json(202, core.serial.restore(self.token(), b.get("name", ""), b.get("set", 0)))
+        self.send_json(202, core.serial.restore(self.token(), b.get("items"), b.get("set", 0)))
 
     def get_firmware_files(self):
         self.send_json(200, core.serial.firmware_files())
 
-    def put_firmware_file(self, name):
-        from urllib.parse import unquote
-        from app.serial import MAX_FIRMWARE
-        self.send_json(201, core.serial.upload_firmware(unquote(name), self.read_body(MAX_FIRMWARE)))
-
     def post_serial_firmware(self):
         b = self.read_json()
-        self.send_json(202, core.serial.firmware(self.token(), b.get("drives"), b.get("file", "")))
+        self.send_json(202, core.serial.firmware(self.token(), b.get("items"), b.get("restart", "auto")))
+
+    def post_serial_restart(self):
+        self.send_json(202, core.serial.restart(self.token(), self.read_json().get("drives")))
 
     def get_recordings(self):
         self.send_json(200, core.recordings())

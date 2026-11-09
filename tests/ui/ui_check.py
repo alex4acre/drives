@@ -389,6 +389,12 @@ try:
     b.js("$('bk-file').value = 'ui-backup.par'")
     b.click("#bk-load")
     b.check(b.until("$('banner').textContent.startsWith('Loading ui-backup.par into set 0: done')", 15), "file loaded into the drive")
+    # 0.9.0: as on the X3, DRIVE Connect leaves the axis in CM after a load (user: stays there); refused bus parameters warn
+    b.check(b.until("$('st-cm').classList.contains('on')", 10), "after the load the axis is in CM")
+    b.check(b.until("[...document.querySelectorAll('#page-body .de-out.warn')].some(o => o.textContent.includes('refused by the drive'))", 10),
+            "refused bus parameters shown as a warning")
+    b.js("$('st-pm').click()")
+    b.check(b.until("$('st-pm').classList.contains('on')", 10), "back to PM after the load")
     b.shot("6c-backup")
 
     # right-click works on every page control: lamps, meters, radios, selects, values made from several parameters
@@ -620,7 +626,9 @@ try:
     # XMD axis 1 in PM: the write takes
     b.set_value("#search", "")
     b.js(f"{axis(XMD1)}.click()")
-    b.check(b.until("$('st-state').textContent === 'bb' && $('st-pm').classList.contains('on')"), "status bar: bb in PM")
+    ok = b.until("$('st-state').textContent === 'bb' && $('st-pm').classList.contains('on')")
+    b.check(ok, "status bar: bb in PM" + ("" if ok else " (seen: %s)" % b.js(
+        "return [$('st-state').textContent, $('st-axis').textContent, [...document.querySelectorAll('.mode.on')].map(x => x.id).join(','), $('statusbar').parentElement.id]")))
     b.check(b.js("return document.querySelectorAll('#params-body tr').length") == 0, "old axis's rows are gone")
     b.set_value("#search", "P-0-0001")
     b.check(b.until("$('view-title').textContent.startsWith('Search') && "
@@ -786,7 +794,11 @@ try:
     b.check(b.until(f"{out_of('Configuration integrity', 'Configuration changed at')} === '200.0'"), "configuration change in operating hours")
     b.shot("8b-safety-smo")
 
-    # 0.8.0 Serial commissioning: backup set, restore, firmware (last drive on the bus first)
+    # 0.9.0: the axis status bar is a card at the top of the axis page, not a band across the window
+    b.check(b.js("const sb = $('statusbar'); return !!sb.closest('#page-view') && sb.previousElementSibling.classList.contains('toolbar')"
+                 " && getComputedStyle(sb).display !== 'none'"), "status bar is a card inside the axis page")
+
+    # 0.9.0 Serial commissioning: per-axis or set backup, restore by mapping (parallel), firmware in parallel + restart
     b.check(b.js("return !document.querySelector('.node[data-page=\"serial\"]') && !document.body.textContent.includes('Serial commissioning')"),
             "serial commissioning is not reachable from the Drive Engineering window")
     b.open(URL + "serial?token=dev")                     # its own ctrlX menu entry (embedded)
@@ -794,33 +806,76 @@ try:
             "serial commissioning page at /serial lists 3 axes")
     b.check(b.js("return document.body.classList.contains('serial-window') && getComputedStyle(document.querySelector('.tree')).display === 'none'"
                  " && getComputedStyle($('statusbar')).display === 'none'"), "serial page: no drive tree, no axis status bar")
-    b.check(b.until(f"{BTN.format('Back up set')}.disabled"), "nothing selected: backup locked")
+    XCSAX = "XCS-7260109033456/subdevice-0"
+    XMDAX1, XMDAX2 = "XMD-7260207098639/subdevice-0", "XMD-7260207098639/subdevice-1"
+    b.check(b.js("return document.querySelectorAll('.ser-drives button[data-act=\"Back up axis\"]').length === 3"
+                 " && getComputedStyle(document.querySelector('.ser-col-backup')).display !== 'none'"), "per-axis backup: a Back up button in each axis row")
+    b.js(f"document.querySelector('button[data-act=\"Back up axis\"][data-axis=\"{XCSAX}\"]').click()")
+    b.check(b.until(f"document.querySelector('tr[data-axis=\"{XCSAX}\"] .ser-axis-job').textContent.startsWith('✓ XCS2_')", 20),
+            "per-axis backup saved the XCS axis to its own file")
+    b.js("document.querySelector('input[name=\"ser-backup\"][value=\"set\"]').click()")
+    b.check(b.until("getComputedStyle(document.querySelector('.ser-col-backup')).display === 'none'"), "set backup: row buttons hidden")
+    b.check(b.until(f"{BTN.format('Back up set')}.disabled"), "nothing checked: set backup locked")
     b.js("document.querySelector('.ser-drives tr.ser-drive[data-drive=\"XMD-7260207098639\"] input').click()")
-    b.check(b.until("[...document.querySelectorAll('.ser-drives input[data-axis]')].filter(c => c.checked).length === 2"), "drive check box selects both XMD axes")
-    b.js("const i = [...document.querySelectorAll('#page-body input.de-box')][0]; i.value = 'uiset'")
+    b.check(b.until("[...document.querySelectorAll('.ser-drives input[data-axis]')].filter(c => c.checked).length === 2"), "drive check box checks both XMD axes")
+    b.js("const i = document.querySelector('#page-body input.de-box[aria-label=\"Set name\"]'); i.value = 'uiset'")
     b.js(f"{BTN.format('Back up set')}.click()")
     b.check(b.until("$('ser-state').textContent.startsWith('Backup of set uiset: done')", 30), "backup set done")
     b.check(b.js("return document.querySelectorAll('.ser-progress tbody tr.st-done').length === 2"), "both axes saved")
-    b.js("document.querySelector('input[name=\"ser-load\"][value=\"restore\"]').click()")
+    # restore: the set to the checked axes, each gets its own axis's file
+    b.until("[...document.querySelectorAll('select[aria-label=\"Parameter file for the checked axes\"] option')].some(o => o.value === 'set:uiset')")
+    b.js("const s = document.querySelector('select[aria-label=\"Parameter file for the checked axes\"]'); s.value = 'set:uiset'")
+    b.js(f"{BTN.format('Apply to checked')}.click()")
+    b.check(b.until(f"document.querySelector('select[aria-label^=\"Axis in file\"][data-axis=\"{XMDAX2}\"]').value === 'uiset_XMD-7260207098639_subdevice-1.par'"
+                    f" && document.querySelector('select[aria-label^=\"Axis in file\"][data-axis=\"{XMDAX1}\"]').value === 'uiset_XMD-7260207098639_subdevice-0.par'"),
+            "apply a set: each axis gets its own file from the set")
+    # the XCS axis: its own single file
+    b.js(f"const s = document.querySelector('select[aria-label^=\"Parameter file\"][data-axis=\"{XCSAX}\"]');"
+         " const o = [...s.options].find(o => o.value.startsWith('file:XCS2_')); s.value = o.value; s.dispatchEvent(new Event('change'))")
+    b.check(b.until(f"document.querySelector('select[aria-label^=\"Axis in file\"][data-axis=\"{XCSAX}\"]').disabled"), "single file: no axis to choose")
     b.js("window.confirm = (m) => { window.__conf = m; return true; }")
-    b.check(b.until(f"!{BTN.format('Load parameters')}.disabled", 10), "restore possible")
-    b.js(f"{BTN.format('Load parameters')}.click()")
-    b.check(b.until("$('ser-state').textContent.startsWith('Restore of set uiset: done')", 30), "restore done")
-    b.check(b.js("return window.__conf.includes('uiset_XMD-7260207098639_subdevice-1.par')"), "restore confirm lists each axis's file")
-    b.js("window.__up = 0; api('PUT', '/firmware-files/FWA-XD1-AXS-V-0612N-NN-00.fwa', new Blob(['x'.repeat(4096)]), {raw: true}).then(() => { window.__up = 1; }, (e) => { window.__up = e.message; })")
-    b.check(b.until("window.__up === 1", 10), "firmware file uploaded")
-    b.open(URL + "serial?token=dev")
-    b.until("document.querySelectorAll('.ser-drives input[data-axis]').length === 3")
-    b.js("window.confirm = (m) => { window.__conf = m; return true; }")
-    b.js("document.querySelector('.ser-drives tr.ser-drive[data-drive=\"XMD-7260207098639\"] input').click()")
-    b.js("document.querySelector('.ser-drives tr.ser-drive[data-drive=\"XCS-7260109033456\"] input').click()")
-    b.check(b.until("$('ser-fw-order').textContent === 'XMD2 @1009 → XCS2 @1008'"), "firmware order: last drive on the bus first")
-    b.check(b.js("return new Set([...document.querySelectorAll('#page-body .de-btns > button')].map(x => Math.round(x.getBoundingClientRect().width))).size === 1"),
+    b.check(b.until(f"!{BTN.format('Restore parameters')}.disabled", 10), "restore possible")
+    b.js(f"{BTN.format('Restore parameters')}.click()")
+    b.check(b.until("$('ser-state').textContent.startsWith('Restore: done')", 30), "restore done")
+    b.check(b.js("return window.__conf.includes('uiset_XMD-7260207098639_subdevice-1.par') && window.__conf.includes('stay in CM') && window.__conf.includes('Restore 3 axes')"),
+            "restore confirm lists each axis's file")
+    b.check(b.js("return $('ser-state').textContent.includes('with warnings') && [...document.querySelectorAll('.ser-progress td.k-warning')].some(td => td.textContent.includes('refused'))"),
+            "parameters the master owns refused: shown as a warning")
+    b.check(b.until(f"document.querySelector('tr[data-axis=\"{XMDAX1}\"]').children[5].textContent === 'CM'", 10), "restored axes stay in CM")
+    # files window: WebDAV upload (fake) + list + download
+    b.js(f"{BTN.format('Firmware files window')}.click()")
+    b.check(b.until("$('ser-files').open && document.querySelector('#ser-files .tab.on').textContent === 'Firmware'"), "files window opens on Firmware")
+    b.js("window.__up = 0; fetch('/solutions/webdav/appdata/DRIVEConnect/' + 'FWA-XD1-AXS-V-0612N-NN-00.fwa', {method: 'PUT', headers: {Authorization: 'Bearer dev'}, body: new Blob(['x'.repeat(4096)])})"
+         ".then(r => serLoadLists().then(() => { window.__up = r.status; }), e => { window.__up = e.message; })")
+    b.check(b.until("window.__up === 201", 10), "firmware file uploaded over WebDAV")
+    b.js("document.querySelector('#ser-files .tab[data-kind=\"par\"]').click()")
+    b.check(b.until("[...document.querySelectorAll('#ser-files button[data-act=\"Download file\"]')].some(x => x.dataset.file === 'uiset_XMD-7260207098639_subdevice-0.par')"),
+            "parameter tab lists the set's files with Download")
+    b.check(b.js("return document.querySelectorAll('#ser-files button[data-act=\"Download file\"]').length > 0 && ![...document.querySelectorAll('#ser-files td')].some(td => td.textContent.startsWith('_de-import'))"),
+            "import copies are not listed")
+    b.js("window.__dl = 0; fetch('/solutions/webdav/appdata/DRIVEConnect/' + 'uiset_XMD-7260207098639_subdevice-0.par', {headers: {Authorization: 'Bearer dev'}}).then(r => r.text()).then(t => { window.__dl = t.slice(0, 12); })")
+    b.check(b.until("window.__dl === 'SERCOS-ASCII'"), "download over WebDAV gives the file")
+    b.shot("9a-serial-files")
+    b.js("$('ser-files').close()")
+    # firmware: one file for all, manual restart, XCS refused (AF), XMD downloaded then restarted by the button
+    b.until("[...document.querySelectorAll('select[aria-label=\"Firmware file for every drive\"] option')].some(o => o.value === 'FWA-XD1-AXS-V-0612N-NN-00.fwa')")
+    b.js("document.querySelector('select[aria-label=\"Firmware file for every drive\"]').value = 'FWA-XD1-AXS-V-0612N-NN-00.fwa'")
+    b.js(f"{BTN.format('Apply firmware to all')}.click()")
+    b.check(b.until("[...document.querySelectorAll('.ser-drives select[data-drive]')].every(s => s.value === 'FWA-XD1-AXS-V-0612N-NN-00.fwa')"), "apply to all: every drive gets the file")
+    b.check(b.until("$('ser-fw-order').textContent === 'XMD2 @1009 → XCS2 @1008'"), "restart order: last drive on the bus first")
+    b.check(b.js("return new Set([...document.querySelectorAll('#page-body fieldset > table .de-btns > button')].map(x => Math.round(x.getBoundingClientRect().width)).filter(w => w > 0)).size === 1"),
             "serial commissioning: every button the same width")
+    b.js("document.querySelector('input[name=\"ser-restart\"][value=\"manual\"]').click()")
     b.check(b.until(f"!{BTN.format('Firmware download')}.disabled", 10), "firmware download possible")
+    b.check(b.js(f"return {BTN.format('Restart drives')}.disabled"), "nothing to restart yet")
     b.js(f"{BTN.format('Firmware download')}.click()")
-    b.check(b.js("return window.__conf.includes('1. XMD2') && window.__conf.indexOf('XMD2') < window.__conf.indexOf('XCS2')"), "confirm shows the order")
-    b.check(b.until("$('ser-state').textContent.startsWith('Firmware FWA-XD1-AXS-V-0612N-NN-00.fwa: done')", 60), "firmware done on both drives")
+    b.check(b.js("return window.__conf.includes('at the same time') && window.__conf.includes('Restart drives')"), "confirm: parallel, manual restart")
+    b.check(b.until("$('ser-state').textContent.includes('1 drives wait for Restart drives')", 60), "XMD downloaded, waits for the restart")
+    b.check(b.js("return [...document.querySelectorAll('.ser-progress tbody tr')].some(r => r.classList.contains('st-failed') && r.textContent.includes('drive enable'))"),
+            "XCS (drive enabled) failed, XMD went on")
+    b.check(b.until(f"!{BTN.format('Restart drives')}.disabled"), "Restart drives possible")
+    b.js(f"{BTN.format('Restart drives')}.click()")
+    b.check(b.until("$('ser-state').textContent.startsWith('Restart: done')", 60), "restart done")
     b.check(b.js("return [...document.querySelectorAll('.ser-progress tbody tr td:last-child')].every(td => td.textContent.endsWith('FWA-XD1-AXS-V-0612N-NN-00'))"),
             "new firmware read back after the restart")
     b.shot("9-serial")

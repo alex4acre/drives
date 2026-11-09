@@ -622,6 +622,9 @@ class FakeBus(fakebus.FakeBus):
         self.task_seq = 0
         self.task_s = 1.0            # how long a simulated export/import takes
         self.reboot_s = 3.0          # how long a C6400 restart takes
+        # a load refuses these as the XCS2 at .22 did (C6704, 7005/700A: the EtherCAT master owns them, 2026-11-08)
+        # (P-0-0004 stands in for a cyclic one: the fake's Backup list holds no S-0-0015/0016/1050.x)
+        self.import_refuse = {"S-0-1002.0.0": "7005 (protected by phase)", "P-0-0004.0.0": "700A (cyclic configured data)"}
 
     # --- devices/drives --------------------------------------------------------------------------------
 
@@ -747,8 +750,8 @@ class FakeBus(fakebus.FakeBus):
     def _task_state(self, t):
         if t["failed"]:
             return {"id": t["id"], "state": "failed", "progress": 0, "createdAt": 0, "finishedAt": 0,
-                    "result": {"mainDiagnosisCode": 0x80060001, "detailedDiagnosisCode": 0,
-                               "moreInfo": [{"key": "Error", "value": "file not found"}]}}
+                    "result": {"mainDiagnosisCode": 0 if t.get("fail_text") else 0x80060001, "detailedDiagnosisCode": 0,
+                               "moreInfo": [{"key": "Error", "value": t.get("fail_text") or "file not found"}]}}
         f = (time.monotonic() - t["start"]) / self.task_s
         if f < 0.1:
             return {"id": t["id"], "state": "pending", "progress": 0, "createdAt": 0, "finishedAt": 0}
@@ -758,6 +761,11 @@ class FakeBus(fakebus.FakeBus):
                     "createdAt": 0, "finishedAt": 0}
         if not t["finished"]:
             t["finished"] = True
+            if not t["export"] and t.get("type") != "firmware":
+                fail = self._import_result(t)
+                if fail:
+                    t["failed"], t["fail_text"] = True, fail
+                    return self._task_state(t)
             if t.get("type") == "firmware":             # active after the restart
                 version = re.sub(r"\.(fwa|ibf)$", "", t["file"], flags=re.IGNORECASE)
                 for ax in self.drives[t["drive"]]["axes"].values():
@@ -772,6 +780,25 @@ class FakeBus(fakebus.FakeBus):
         return {"id": t["id"], "state": "done", "progress": 100, "createdAt": 0, "finishedAt": 0,
                 "result": {"mainDiagnosisCode": 0, "detailedDiagnosisCode": 0,
                            "moreInfo": [{"key": "Duration", "value": f"{self.task_s:.2f}s"}]}}
+
+    def _import_result(self, t):
+        """What DRIVE Connect 4.6.3 answered on the X3 (2026-11-08): the axis goes to CM and stays there; an empty unit
+        line stops the transfer ("93: Parameter file error"); bus-owned parameters give C6704 with a list."""
+        ax = t["axis"]
+        with open(os.path.join(self.par_dir, t["file"]), encoding="utf-8") as f:
+            text = f.read()
+        if parfile.empty_units(text):
+            return (f"error sending /tmp/import_subdev_{t['id']}.par to 172.31.254.2 after 52224 bytes: sending block "
+                    "102: code=0, error: 93: Parameter file error")
+        ax.mode = "CM"                            # as the XCS2 at .22 after the load (it stays there)
+        idns = {r.split("\n")[0] for r in text.split("\n|\n")[1:]}
+        bad = [f"0:{i}: ERROR {e}" for i, e in self.import_refuse.items() if i in idns]
+        if bad:
+            ax.diag = "C6704 Writing parameters incomplete"
+            return (f"Duration: 1.0s, error: command P-0-1567.0.0 failed for {{SIP 0x7f50cc5c80}}, state: 15 diagnostic: "
+                    f"C6704 Writing parameters incomplete , {', '.join(bad)}, error: 012194 Axis 1,  Command finished "
+                    "with error: C6704 Writing parameters incomplete")
+        return ""
 
     def _reboot(self, drive):
         """C6400: the drive is gone for a moment and comes back in OM, with a downloaded firmware active."""
