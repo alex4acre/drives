@@ -155,6 +155,8 @@ class SetupTest(unittest.TestCase):
         job = self.wait_tune()
         self.assertEqual(job["state"], "failed")
         self.assertEqual(job["result"], "error")
+        self.assertEqual(job["failure"]["number"], "C1899")       # the drive's reason, kept before clearing C1800
+        self.assertNotEqual(job["diagnosis"]["number"], "C1899")  # gone after the clear
 
     def test_rest_routes(self):
         from app import web

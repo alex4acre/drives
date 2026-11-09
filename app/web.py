@@ -34,6 +34,7 @@ static files and the active configuration's load/save hooks: app/framework/web.p
   POST /serial/restore                            {"items": [{drive, sub, label, file}], "set": 0..2} all at once
   GET  /firmware-files                            *.fwa / *.ibf in DRIVE Connect's folder (uploads: ctrlX WebDAV)
   POST /serial/firmware                           {"items": [{drive, file}], "restart": auto|manual} all at once
+  POST /axes/<drive>/<sub>/reboot                 C6400: restarts the whole drive (a serial "restart" job)
   POST /serial/restart                            {"drives": [...]} C6400 after a manual-restart download
   GET  /recordings, POST /recordings              saved oscilloscope recordings (app data)
   GET  /recordings/<name>
@@ -69,6 +70,7 @@ class RequestHandler(ApiHandler):
         ("PUT", AXIS + r"/params/([^/]+)", "put_param"),
         ("POST", AXIS + r"/commands/([^/]+)", "post_command"),
         ("POST", AXIS + r"/clear-error", "post_clear_error"),
+        ("POST", AXIS + r"/reboot", "post_reboot"),
         ("POST", AXIS + r"/load-defaults", "post_load_defaults"),
         ("POST", AXIS + r"/reread-motor", "post_reread_motor"),
         ("POST", AXIS + r"/scan-encoder", "post_scan_encoder"),
@@ -171,6 +173,9 @@ class RequestHandler(ApiHandler):
 
     def post_clear_error(self, drv, sub):
         self.send_json(200, core.clear_error(self.token(), drv, sub))
+
+    def post_reboot(self, drv, sub):
+        self.send_json(202, core.reboot(self.token(), drv, sub))
 
     def post_load_defaults(self, drv, sub):
         self.send_json(200, core.load_defaults(self.token(), drv, sub, self.read_json().get("kind", "")))

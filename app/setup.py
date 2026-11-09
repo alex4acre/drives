@@ -75,7 +75,7 @@ def _number(text):
 
 class SetupTools:
     KEEPALIVE_S = 0.5       # hold-to-run: the page confirms every 200 ms; silence this long stops the jog
-    START_S = 15.0          # C4700 until P-0-0115 bit 11
+    START_S = 30.0          # C4700 until P-0-0115 bit 11 (15 s timed out on the X3 .22, 2026-11-08)
     ENABLE_S = 10.0         # drive enable until AF (relative encoders find the commutation first)
     TUNE_S = 900.0          # C1800 (a frequency response takes a while)
 
@@ -170,6 +170,8 @@ class SetupTools:
                 return True
             return self._word(token, drive, sub, d.AXIS_STATUS) & SETUP_BIT
         ok = self._wait(on, self.START_S, 0.2) and not failed
+        if not ok and not failed and self._word(token, drive, sub, d.AXIS_STATUS) & SETUP_BIT:
+            ok = True                                                   # it came on just now: never call that a timeout
         diag = d.diagnosis(self._read(token, drive, sub, d.DIAG_TEXT))
         if not ok:
             self._write(token, drive, sub, ES_CMD, d.CMD_CLEAR)        # don't leave a half-started command
@@ -430,7 +432,15 @@ class SetupTools:
                     result = d.command_status(self._read_state(token, drive, sub, TUNE_CMD))
                     diag = d.diagnosis(self._read(token, drive, sub, d.DIAG_TEXT))
                     self._job(drive, sub, diagnosis=diag)
-                    if result in ("done", "error", "interrupted"):
+                    if result in ("error", "interrupted"):
+                        # the drive's reason (C18xx) is only shown while the command is in error: keep it before
+                        # clearing (X3 .22, 2026-11-08: only "A4003 setup mode active" was left afterwards)
+                        if not str(diag.get("number", "")).startswith("C18"):
+                            time.sleep(0.3)
+                            diag = d.diagnosis(self._read(token, drive, sub, d.DIAG_TEXT))
+                        self._job(drive, sub, failure=diag)
+                        break
+                    if result == "done":
                         break
                     if cancel.is_set():
                         result = "cancelled"

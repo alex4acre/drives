@@ -272,7 +272,7 @@ function tuneRunBox() {
   DE.controls.push({ update() {
     const j = TUNE.job;
     if (!j) { out.textContent = "…"; return; }
-    const d = j.diagnosis || {};
+    const d = (j.state === "failed" && j.failure && j.failure.number ? j.failure : j.diagnosis) || {};   // the drive's reason (C18xx)
     const age = j.started ? fmtSecs(((j.finished || Date.now() / 1000) - j.started)) : "";
     const text = { idle: "Not run on this axis yet", running: `Running ${age}${j.info ? ": " + j.info : ""}`,
       done: `Done in ${age} (${fmtTime(j.finished)})`, failed: `Failed (${j.result || "error"}) after ${age}` }[j.state] || j.state;

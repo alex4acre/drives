@@ -38,6 +38,7 @@ ATTR_PM_ONLY = 0x40110000       # ... write-protected in OM
 ATTR_RO = 0x70110000            # write-protected in every mode
 ATTR_BIN_RO = 0x70010000        # 2 bytes, binary, read-only
 ATTR_TEXT_RO = 0x70440000       # list of 1-byte, text, read-only
+ATTR_TEXT = 0x00440000          # list of 1-byte, text, writable in every mode (S-0-1302.0.3 axis name)
 ATTR_SIGNED4_RO = 0x74220000    # 4 bytes, signed, 4 decimals, read-only
 ATTR_SIGNED4_1_RO = 0x71220000  # 4 bytes, signed, 1 decimal, read-only
 ATTR_CMD = 0x00090000           # 2 bytes, binary, procedure command
@@ -317,6 +318,8 @@ class FakeAxis:
         self.set("P-0-0548.0.0", "1.0000", 0x04220000, unit="deg")
         self.set("P-0-0541.0.0", binary(0), ATTR_CMD)
         self.set("S-0-1350.0.0", binary(0), ATTR_CMD)
+        self.set("P-0-1567.0.0", binary(0), ATTR_CMD)          # load parameters (DRIVE Connect's import runs it)
+        self.set("S-0-1302.0.3", "default", ATTR_TEXT, max_len=40)   # axis name; the XCS2s at .22 read "default"
         self.set("P-0-0190.0.0", "1112035.4", ATTR_SIGNED4_1_RO, unit="s")
         if "S-0-0030.0.0" not in DEVICE_PARAMS:
             self.set("S-0-0030.0.0", "FWA-XD1-AXS-V-0610N-NN-00", ATTR_TEXT_RO)
@@ -501,7 +504,7 @@ class FakeAxis:
         """A command parameter was set to 3: finish it after a moment, with its effect."""
         self.command_until[idn] = time.monotonic() + 0.3
         if idn == "P-0-4085.0.0":                 # C4700 setup mode: no error, ready; PM -> OM by itself
-            if self.error or self.state == "--":
+            if self.error or self.state == "--" or d.parse_int(self.params["P-0-1567.0.0"]["data"]):
                 self.cmd_fail.add(idn)
                 return
             self.setup = True
@@ -526,6 +529,8 @@ class FakeAxis:
         if idn == "P-0-0162.0.0":                 # C1800 autotune: setup mode and drive enable needed
             if not self.setup or self.state != "AF":
                 self.cmd_fail.add(idn)
+                # shown only while the command is in error; made-up number, real C18xx texts not read yet
+                self.diag_saved, self.diag = self.diag, "C1899 (simulated) Autotune start conditions not met"
                 return
             self.command_until[idn] = time.monotonic() + 1.5
             self.tune_runs += 1
@@ -787,6 +792,9 @@ class FakeBus(fakebus.FakeBus):
         ax = t["axis"]
         with open(os.path.join(self.par_dir, t["file"]), encoding="utf-8") as f:
             text = f.read()
+        if d.parse_int(ax.params["P-0-1567.0.0"]["data"]):        # the last load is still in error (X3 2026-11-08)
+            return (f"error sending /tmp/import_subdev_{t['id']}.par to 172.31.254.1 after {len(text.encode())} bytes: "
+                    "sending block 131: code=0, error: 94: Parameter device error")
         if parfile.empty_units(text):
             return (f"error sending /tmp/import_subdev_{t['id']}.par to 172.31.254.2 after 52224 bytes: sending block "
                     "102: code=0, error: 93: Parameter file error")
@@ -795,6 +803,9 @@ class FakeBus(fakebus.FakeBus):
         bad = [f"0:{i}: ERROR {e}" for i, e in self.import_refuse.items() if i in idns]
         if bad:
             ax.diag = "C6704 Writing parameters incomplete"
+            ax.params["P-0-1567.0.0"]["data"] = binary(d.CMD_START)    # DRIVE Connect leaves it set, in error
+            ax.command_until["P-0-1567.0.0"] = time.monotonic()
+            ax.cmd_fail.add("P-0-1567.0.0")
             return (f"Duration: 1.0s, error: command P-0-1567.0.0 failed for {{SIP 0x7f50cc5c80}}, state: 15 diagnostic: "
                     f"C6704 Writing parameters incomplete , {', '.join(bad)}, error: 012194 Axis 1,  Command finished "
                     "with error: C6704 Writing parameters incomplete")
@@ -840,6 +851,10 @@ class FakeBus(fakebus.FakeBus):
                     if getattr(ax, "reboot", False):
                         self._reboot(parts[0])
                         return
+                elif d.parse_int(value) == d.CMD_CLEAR and parts[4] == "P-0-0162.0.0" and getattr(ax, "diag_saved", None):
+                    ax.diag, ax.diag_saved = ax.diag_saved, None
+                elif d.parse_int(value) == d.CMD_CLEAR and parts[4] == "P-0-1567.0.0" and ax.diag.startswith("C6704"):
+                    ax.diag = "A0012 Control and power sections ready for operation"
                 elif d.parse_int(value) == d.CMD_CLEAR and parts[4] == "P-0-4085.0.0" and ax.setup:
                     ax.move()                            # setup mode off: master communication again
                     ax.setup, ax.jog, ax.target = False, 0, None

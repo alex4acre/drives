@@ -73,6 +73,7 @@ class Axis:
         self.params = {}            # idn -> last param dict
         self.job = {"state": "idle", "done": 0, "total": 0, "errors": 0, "started": None, "finished": None}
         self.parjob = {"state": "idle"}     # the last parameter file backup / load (DRIVE Connect task)
+        self.label = None           # (text of S-0-1302.0.3, monotonic time read): the axis's own name
 
 
 class Pool:
@@ -206,6 +207,11 @@ class Core:
                                  if isinstance(p, dict)}
                     except BusError:
                         props = {}
+                    ax["defaultName"] = ax["name"]
+                    custom = self._axis_label(name, sid)
+                    if custom:
+                        ax["name"] = custom
+                    ax["customName"] = custom
                     ax.update({"hardware": props.get("hw", ""), "firmware": props.get("fw", ""),
                                "ip": props.get("ip", ""), "ethercat": props.get("ec-addr", ""), "mac": props.get("mac", "")})
                     if props.get("hw") and not info.get("deviceType"):
@@ -219,6 +225,27 @@ class Core:
                     item["address"] = ", ".join(dict.fromkeys(addresses))
                 out.append(item)
         return out
+
+    AXIS_NAME = "S-0-1302.0.3"     # Application: Type (SoE S-0-0142): free text, 40 bytes UTF-8, the axis's name (user)
+    LABEL_S = 60.0
+
+    def _axis_label(self, drive, sub) -> str:
+        """The axis's own name from S-0-1302.0.3, "" when empty or still the drive's "default" (then "Axis N" is
+        shown). Cached a minute; a write of S-0-1302.0.3 refreshes it. Uses the caller's bus session."""
+        ax = self.axis(drive, sub)
+        if ax.label and time.monotonic() - ax.label[1] < self.LABEL_S:
+            return ax.label[0]
+        try:
+            raw = self.bus.read(self.param_path(drive, sub, self.AXIS_NAME))
+            value = raw.get("data") if isinstance(raw, dict) else raw
+            text = d.clean(" ".join(str(v) for v in value) if isinstance(value, list) else value)
+        except BusError:
+            text = ""
+        text = text.strip()
+        if text.lower() == "default":
+            text = ""
+        ax.label = (text, time.monotonic())
+        return text
 
     # --- parameters ----------------------------------------------------------------------------------------
 
@@ -272,7 +299,10 @@ class Core:
             except BusError as e:
                 known = self.axis(drive, sub).params.get(idn) or {}
                 raise BusError(d.drive_error(str(e), known.get("attribute")), e.code) from None
-            return self._read_one(self.bus, drive, sub, idn)
+            p = self._read_one(self.bus, drive, sub, idn)
+        if idn == self.AXIS_NAME:
+            self.axis(drive, sub).label = None       # shown names follow at once
+        return p
 
     # --- status --------------------------------------------------------------------------------------------
 
@@ -335,6 +365,20 @@ class Core:
 
     def clear_error(self, token, drive, sub):
         return self.run_command(token, drive, sub, d.CLEAR_ERROR)
+
+    def reboot(self, token, drive, sub) -> dict:
+        """C6400 (S-0-1350) from the axis status bar: restarts the WHOLE drive (every axis of it). Refused while an
+        axis of the drive is enabled or in setup mode (C6400 needs drive enable off and standstill). Runs as a serial
+        job (one restart, waits until the drive answers again); GET /serial shows it."""
+        self.axis_path(drive, sub)
+        for s in self.serial._subs(drive):
+            st = self.status(token, drive, s)
+            if st["state"] in ("AF", "AH"):
+                raise ValueError(f"{s}: drive enable is on ({st['state']}): switch it off first")
+            word = d.parse_int(st["raw"].get(d.AXIS_STATUS)) or 0
+            if word & (1 << 11):
+                raise ValueError(f"{s}: setup mode is on: exit it first")
+        return self.serial.restart(token, [drive])
 
     # what S-0-0262 (C07_x) does is chosen by P-0-4090 when it starts (reference book 0x2B62:02): 0x0000 C0700 the
     # motor's controller values from the encoder memory (CM, PM, OM), 0x0001 C0750 factory settings (CM only).
@@ -403,16 +447,28 @@ class Core:
             q_idn = None
         names = d.catalog()["names"]
         ax = self.axis(drive, sub)
-        out = []
-        for idn in self.idns(token, drive, sub):
+        ranked = []
+        # rank: 0 the IDN itself, 1 IDN starts with the query, 2 IDN contains it, 3 name, 4 only in a value (the IDN
+        # appearing in another parameter's list, user 2026-11-08); all matches are ranked before the list is cut
+        short = q.replace(".0.0", "")
+        for n, idn in enumerate(self.idns(token, drive, sub)):
             p = ax.params.get(idn) or {}
-            name = p.get("name") or names.get(idn, "")
-            hay = [idn.lower(), name.lower(), str(p.get("value", "")).lower()]
-            if (q_idn and idn.lower() == q_idn) or any(q in h for h in hay):
-                out.append(idn)
-                if len(out) >= limit:
-                    break
-        return out
+            low = idn.lower()
+            name = (p.get("name") or names.get(idn, "")).lower()
+            if (q_idn and low == q_idn) or low == q or low.replace(".0.0", "") == short:
+                rank = 0
+            elif low.startswith(q) or (q_idn and low.startswith(q_idn.replace(".0.0", ""))):
+                rank = 1
+            elif q in low:
+                rank = 2
+            elif q in name:
+                rank = 3
+            elif q in str(p.get("value", "")).lower():
+                rank = 4
+            else:
+                continue
+            ranked.append((rank, n, idn))
+        return [idn for _, _, idn in sorted(ranked)[:limit]]
 
     # --- read all parameters of an axis (background) -----------------------------------------------------
 
@@ -556,12 +612,32 @@ class Core:
                 raise RuntimeError(f"DRIVE Connect: {what} did not finish in {timeout_s:.0f} s")
             time.sleep(0.5)
 
+    LOAD_CMD = "P-0-1567.0.0"     # the drive's "load parameters" command DRIVE Connect runs for import-parameter
+
+    def clear_load_command(self, drive, sub):
+        """DRIVE Connect 4.6.3 leaves P-0-1567 set after a load that ended with an error (X3 .22, 2026-11-08: dataState
+        15, diagnosis C6704 stays, setup mode C4700 is not accepted, a second load fails "94: Parameter device
+        error"). Clear it (write 0 in the shown format) whenever it isn't 0."""
+        path = self.param_path(drive, sub, self.LOAD_CMD)
+        bus = self.bg_bus
+        try:
+            raw = bus.read(path)
+            shown = raw.get("data") if isinstance(raw, dict) else raw
+            if d.parse_int(shown):
+                bus.write(path + "/data", [d.format_like(shown, d.CMD_CLEAR)])
+                self.log(f"{drive}/{sub}: cleared {self.LOAD_CMD} (was {shown})")
+                return True
+        except BusError as e:
+            self.log(f"{drive}/{sub}: {self.LOAD_CMD} not cleared: {e}")
+        return False
+
     def import_par(self, drive, sub, name, set_index, progress) -> dict:
         """import-parameter of a file in DRIVE Connect's folder into one axis. The file goes in as a copy when it has
         empty unit lines (parfile.import_copy). DRIVE Connect switches the axis to CM for it and leaves it there (user:
         stays in CM). A C6704 whose refused parameters are all 7005/700A (owned by the EtherCAT master) counts as
         loaded: {"refused": [...]} (user 2026-11-08: load all, report as warning); any other failure raises."""
         path = f"{self.axis_path(drive, sub)}/import-parameter"
+        self.clear_load_command(drive, sub)          # a load left in error blocks the next one and setup mode
         send, fixed = parfile.import_copy(self.par_dir, name, f"{drive}_{sub}")
         try:
             self.run_task(path, {"fileName": send, "setIndex": set_index}, progress, 600.0, "import-parameter")
@@ -576,6 +652,7 @@ class Core:
                     os.remove(os.path.join(self.par_dir, send))
                 except OSError:
                     pass
+            self.clear_load_command(drive, sub)
         ax = self.axis(drive, sub)
         with ax.lock:
             ax.params.clear()                        # the cached values are old now

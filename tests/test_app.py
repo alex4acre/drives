@@ -185,6 +185,24 @@ class CoreTest(unittest.TestCase):
         self.core.read_params("t", *XCS, ["P-0-0001"])
         self.assertIn("P-0-0001.0.0", self.core.search("t", *XCS, "16000") or self.core.search("t", *XCS, "4000"))
 
+    def test_axis_name_from_s_0_1302_0_3(self):
+        names = lambda: {(drv["id"], a["id"]): a["name"] for drv in self.core.drives("t") for a in drv["axes"]}
+        self.assertEqual(names()[XMD1], "Axis 1")                          # "default" -> Axis N
+        self.core.write_param("t", *XMD1, "S-0-1302.0.3", "Swivel axis")
+        self.assertEqual(names()[XMD1], "Swivel axis")                     # shown at once (cache dropped)
+        ax = [a for drv in self.core.drives("t") for a in drv["axes"] if (drv["id"], a["id"]) == XMD1][0]
+        self.assertEqual((ax["defaultName"], ax["customName"]), ("Axis 1", "Swivel axis"))
+
+    def test_search_ranks_the_idn_first(self):
+        # the AT list S-0-0016 holds "S-0-0051": the parameter itself comes first anyway, then IDNs, names, values
+        self.core.read_params("t", *XCS, ["S-0-0016", "S-0-0024"])
+        found = self.core.search("t", *XCS, "S-0-0051")
+        self.assertEqual(found[0], "S-0-0051.0.0")
+        holders = [i for i in ("S-0-0016.0.0", "S-0-0024.0.0") if i in found]
+        self.assertTrue(holders, found)
+        self.assertTrue(all(found.index(h) > found.index("S-0-0051.0.0") for h in holders))
+        self.assertEqual(self.core.search("t", *XCS, "s-0-51")[0], "S-0-0051.0.0")
+
     def test_read_all_in_background(self):
         job = self.core.read_all("t", *XCS)
         self.assertEqual(job["state"], "running")

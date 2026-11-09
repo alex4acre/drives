@@ -77,6 +77,18 @@ class SerialTest(unittest.TestCase):
         self.assertIn("1 refused", it["warning"])
         self.assertEqual(st["warnings"], 1)
 
+    def test_restore_clears_the_stuck_load_command(self):
+        # DRIVE Connect leaves P-0-1567 set after a C6704 load: the next load ("94") and setup mode would fail
+        self.serial.backup("", AXES[1:], "k")
+        self.wait()
+        ax = self.bus.drives[XMD]["axes"]["subdevice-0"]
+        ax.params["P-0-1567.0.0"]["data"] = "0b0000.0000.0000.0011"
+        self.serial.restore("", [dict(AXES[1], file=f"k_{XMD}_subdevice-0.par")])
+        st = self.wait()
+        self.assertEqual(st["state"], "done", st)
+        self.assertEqual(ax.params["P-0-1567.0.0"]["data"], "0b0000.0000.0000.0000")     # cleared after the C6704 too
+        self.assertFalse(ax.diag.startswith("C6704"))
+
     def test_restore_other_errors_fail(self):
         self.serial.backup("", AXES[1:], "e")
         self.wait()
