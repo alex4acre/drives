@@ -94,6 +94,11 @@ class RequestHandler(ApiHandler):
         ("GET", AXIS + r"/compare", "get_compare"),
         ("POST", AXIS + r"/compare", "post_compare"),
         ("DELETE", AXIS + r"/compare", "delete_compare"),
+        ("GET", r"/projects", "get_projects"),
+        ("POST", r"/projects", "post_project"),
+        ("GET", r"/projects/([^/]+)", "get_project"),
+        ("DELETE", r"/projects/([^/]+)", "delete_project"),
+        ("POST", r"/projects/([^/]+)/load", "post_project_load"),
         ("GET", r"/serial", "get_serial"),
         ("GET", r"/parsets", "get_parsets"),
         ("POST", r"/serial/backup", "post_serial_backup"),
@@ -219,6 +224,22 @@ class RequestHandler(ApiHandler):
 
     def get_parjob(self, drv, sub):
         self.send_json(200, core.parjob(drv, sub))
+
+    def get_projects(self):
+        self.send_json(200, core.projects.list())
+
+    def post_project(self):
+        b = self.read_json()
+        self.send_json(202, core.projects.save(self.token(), b.get("axes"), b.get("name", ""), b.get("kind", "backup")))
+
+    def get_project(self, name):
+        self.send_json(200, core.projects.get(name))
+
+    def delete_project(self, name):
+        self.send_json(200, core.projects.delete(name))
+
+    def post_project_load(self, name):
+        self.send_json(200, core.projects.load(self.token(), name))
 
     def get_compare(self, drv, sub):
         self.send_json(200, core.compare.get(drv, sub))

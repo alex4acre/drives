@@ -441,3 +441,9 @@ tr.cmp-diff > td { background: var(--warn-bg, #fff4e0); }
 tr.cmp-diff > td.cmp-ref { font-weight: 600; color: var(--warn, #b25e00); }
 td.cmp-ref { overflow-wrap: anywhere; }
 .de-cmp-diffs td.mono { overflow-wrap: anywhere; }
+
+/* serial projects (0.12) */
+.ser-project-load { flex-wrap: nowrap; align-items: center; }
+.ser-project-load select { flex: 1 1 260px; width: auto; }
+.ser-project-match { margin-top: 8px; }
+.ser-project-match tr.k-warning td, .ser-project-match td.k-warning { color: var(--warn); }

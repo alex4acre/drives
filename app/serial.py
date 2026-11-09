@@ -155,7 +155,8 @@ class SerialJob:
             json.dump(data, f, indent=2)
         os.replace(self.sets_path + ".tmp", self.sets_path)
 
-    def backup(self, token, targets, name, kind="backup") -> dict:
+    def backup(self, token, targets, name, kind="backup", on_done=None) -> dict:
+        """on_done(files) after the set is saved (a project records the machine around it, app/projects.py)."""
         if not isinstance(name, str) or not SET_NAME.match(name):
             raise ValueError("set name: letters, digits, '_' and '-' (max. 41)")
         if name in self.sets():
@@ -192,6 +193,8 @@ class SerialJob:
             done = [f for f in files if f]
             if done:
                 self._save_set(name, {"made": time.time(), "kind": kind, "files": done})
+                if on_done:
+                    on_done(done)
         return self._start("backup", items, run, {"set": name})
 
     def _axis_info(self, token):

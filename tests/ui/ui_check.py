@@ -936,6 +936,28 @@ try:
                     f" && document.querySelector('tr[data-axis=\"{XMDAX2}\"] .ser-row-prog-text').textContent === 'Restore: done'", 30),
             "row Restore: progress and result in that row")
     b.check(b.js("return window.__conf.includes('uiset_XMD-7260207098639_subdevice-1.par') && window.__conf.includes('PM')"), "row Restore asks first, names the file")
+    # 0.12 projects: Save = set backup of the checked axes + project file; Load fills the table with a best guess
+    b.js("document.querySelector('.ser-drives thead input[type=checkbox]').checked && document.querySelector('.ser-drives thead input[type=checkbox]').click()")
+    b.js("document.querySelector('.ser-drives thead input[type=checkbox]').click()")
+    b.until("[...document.querySelectorAll('.ser-drives input[data-axis]')].every(c => c.checked)")
+    b.js("const i = document.querySelector('input[aria-label=\"Project name\"]'); i.value = 'uiproj'")
+    b.js(f"{BTN.format('Save project')}.click()")
+    b.check(b.until("$('ser-state').textContent.startsWith('Backup of set uiproj: done')", 40), "save project: set backup of the checked axes done")
+    b.check(b.until("[...$('ser-project').options].some(o => o.value === 'uiproj' && o.textContent.includes('2 drives, 3 axes'))", 10),
+            "the project is listed with its drives and axes")
+    b.js("document.querySelector('.ser-drives thead input[type=checkbox]').click()")      # uncheck all, clear the table
+    b.js(f"const s = document.querySelector('select[aria-label^=\"Parameter file\"][data-axis=\"{XMDAX1}\"]'); s.value = ''; s.dispatchEvent(new Event('change'))")
+    b.js("$('ser-project').value = 'uiproj'; document.querySelector('button[data-act=\"Load project\"]').click()")
+    b.check(b.until("$('banner').textContent.startsWith('Project uiproj loaded: 3 of 3 axes matched')", 10), "load project: every axis matched")
+    b.check(b.until(f"document.querySelector('select[aria-label^=\"Parameter file\"][data-axis=\"{XMDAX1}\"]').value === 'set:uiproj'"
+                    f" && document.querySelector('select[aria-label^=\"Axis in file\"][data-axis=\"{XMDAX2}\"]').value === 'uiproj_XMD-7260207098639_subdevice-1.par'"),
+            "load fills each axis row with its file from the project's set")
+    b.check(b.js("return [...document.querySelectorAll('.ser-drives input[data-axis]')].every(c => c.checked)"), "loaded axes are checked (ready for Restore checked axes)")
+    b.check(b.js("return [...$('ser-project-match').querySelectorAll('tbody tr')].length === 2"
+                 " && [...$('ser-project-match').querySelectorAll('tbody tr')].every(r => r.textContent.includes('same serial number'))"),
+            "match table: both drives found by serial number")
+    b.js("$('ser-project-match').scrollIntoView()")
+    b.shot("9b-serial-project")
     # 0.10 Files box at the bottom: drop area, list with icons, WebDAV upload / download / delete (fake share)
     b.check(b.js("const f = $('ser-files'); return !!f && f === [...document.querySelectorAll('#page-body fieldset')].pop() && !!f.querySelector('.ser-drop')"),
             "Files box is the last box, with a drop area")

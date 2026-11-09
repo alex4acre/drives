@@ -31,6 +31,7 @@ from app import parfile
 from app.scope import ScopeJob
 from app.setup import SetupTools
 from app.compare import Compare
+from app.projects import Projects
 from app.serial import SerialJob
 from app.framework.appdata import JsonFile
 from app.framework.bus import BusError
@@ -125,6 +126,7 @@ class Core:
         self.setup = SetupTools(self, data_dir)                      # setup mode, jog, autotune (app/setup.py)
         self.compare = Compare(self)                                 # parameter compare (app/compare.py)
         self.serial = SerialJob(self, data_dir)                      # serial commissioning (app/serial.py)
+        self.projects = Projects(self, self.serial, data_dir)        # serial projects (app/projects.py)
 
     @property
     def config(self) -> dict:

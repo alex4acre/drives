@@ -13,7 +13,7 @@
 "use strict";
 
 const SER = { pick: new Set(), job: null, sets: {}, files: [], fw: [], timer: null, polls: 0,
-  parset: 0, map: {}, fwmap: {}, axisJobs: {} };
+  parset: 0, map: {}, fwmap: {}, axisJobs: {}, projects: [], loaded: null };
 const WEBDAV = "/solutions/webdav/appdata/DRIVEConnect/";
 const serKey = (d, s) => d + "/" + s;
 const serStamp = () => { const t = new Date(); const p = (n) => String(n).padStart(2, "0"); return `${t.getFullYear()}${p(t.getMonth() + 1)}${p(t.getDate())}-${p(t.getHours())}${p(t.getMinutes())}`; };
@@ -448,6 +448,108 @@ function serDrivesBox() {
   return serBox("Drives and axes", t, serTable([serRow("Chosen", info)]));
 }
 
+// --- projects (user 0.12): Save = set backup of the checked axes + the machine around it (app/projects.py);
+// Load = best guess for the drives present now, filled into the table (parameter file per axis, firmware per drive).
+// Nothing runs on Load: Restore / Download stay the user's buttons.
+
+function serApplyProject(r) {
+  SER.map = {};
+  SER.fwmap = {};
+  SER.pick.clear();
+  for (const a of r.axes) {
+    if (!a.drive) continue;
+    const k = serKey(a.drive, a.sub);
+    SER.map[k] = SER.sets[a.set] && (SER.sets[a.set].files || []).some((f) => f.file === a.file)
+      ? { src: "set:" + a.set, entry: a.file } : { src: "file:" + a.file, entry: "" };
+    SER.pick.add(k);
+  }
+  for (const dr of r.drives) if (dr.drive && dr.firmwareFile) SER.fwmap[dr.drive] = dr.firmwareFile;
+  SER.loaded = r;
+  serUpdate();
+}
+
+function serProjectBox() {
+  const name = el("input", "de-box");
+  name.value = "project-" + serStamp();
+  name.setAttribute("aria-label", "Project name");
+  name.title = "Name of the project (letters, digits, '_', '-'); the set backup gets the same name";
+  const kind = el("select", "de-select");
+  for (const [v, t] of [["backup", "Backup parameters (recommended)"], ["all", "All parameters"]]) kind.appendChild(serOption(v, t));
+  kind.setAttribute("aria-label", "Project backup content");
+  kind.title = "Backup = the drive's backup list (S-0-0192); All fails on some drives (XCS2: P-0-3908.10.3)";
+  const save = serButton("Save project", "Save project", () => ["POST", "/projects", { axes: serAxes(), name: name.value.trim(), kind: kind.value }],
+    "Backs up every checked axis as a set and saves the project: drives, EtherCAT addresses, axis names, files and firmware",
+    () => serAxes().length > 0, "Check axes in the table first", "btn primary");
+  const sel = el("select", "de-select");
+  sel.id = "ser-project";
+  sel.setAttribute("aria-label", "Saved project");
+  sel.title = "A saved project (app data of the active configuration)";
+  const load = el("button", "btn", "Load");
+  load.dataset.act = "Load project";
+  load.title = "Fills the table with the project's parameter files and firmware: best guess for the drives present now. Nothing runs until you press Restore or Download";
+  const del = el("button", "icon-btn danger-outline");
+  del.dataset.act = "Delete project";
+  del.title = "Delete the project file (the set and its parameter files stay)";
+  del.setAttribute("aria-label", "Delete project");
+  del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>';
+  const out = el("table", "de-conn ser-project-match");
+  out.id = "ser-project-match";
+  out.hidden = true;
+  load.onclick = async () => {
+    if (!sel.value) return;
+    try {
+      const r = await api("POST", "/projects/" + encodeURIComponent(sel.value) + "/load");
+      serApplyProject(r);
+      const n = r.axes.filter((a) => a.drive).length;
+      banner(`Project ${r.name} loaded: ${n} of ${r.axes.length} axes matched. Check the table, then press Restore / Download`, n === r.axes.length);
+    } catch (e) {
+      banner("Load project: " + e.message);
+    }
+  };
+  del.onclick = async () => {
+    if (!sel.value || !window.confirm(`Delete project ${sel.value}?\n\nThe set and its parameter files stay.`)) return;
+    try {
+      await api("DELETE", "/projects/" + encodeURIComponent(sel.value));
+      if (SER.loaded && SER.loaded.name === sel.value) SER.loaded = null;
+      await serLoadLists();
+    } catch (e) {
+      banner("Delete project: " + e.message);
+    }
+  };
+  SER_CONTROLS.push(save, { update() {
+    const keep = sel.value;
+    sel.replaceChildren(...SER.projects.map((p) => serOption(p.name, `${p.name} (${p.drives} drives, ${p.axes} axes)`,
+      `Saved ${fmtTime(p.made)}${p.source && p.source.serial ? " on ctrlX " + p.source.serial : ""}`)));
+    if (SER.projects.some((p) => p.name === keep)) sel.value = keep;
+    load.disabled = del.disabled = serBusy() || !SER.projects.length;
+    const r = SER.loaded;
+    out.hidden = !r;
+    if (!r) return;
+    const head = el("tr");
+    for (const [h, t] of [["Saved drive", "Drive in the project"], ["Now", "The drive it was matched to here"], ["Matched by", "How the drive was found"],
+      ["Axes", "The project's axes of this drive and their files"], ["Firmware", "Firmware file filled into the drive row"]]) { const th = el("th", "", h); th.title = t; head.appendChild(th); }
+    const thead = el("thead");
+    thead.appendChild(head);
+    const tb = el("tbody");
+    for (const dr of r.drives) {
+      const tr = el("tr", dr.drive ? "" : "k-warning");
+      const ax = r.axes.filter((a) => a.saved.drive === dr.saved.drive);
+      const fw = el("td", dr.firmwareNote ? "k-warning" : "", dr.firmwareFile || dr.firmwareNote || "–");
+      fw.title = dr.saved.firmware ? `Saved firmware: ${dr.saved.firmware}` : "";
+      tr.append(el("td", "", `${dr.saved.deviceType} ${dr.saved.serialNumber} @${dr.saved.ethercat ?? "?"}`), el("td", "", dr.drive ? serDriveName(dr.drive) : "no match"),
+        el("td", "", dr.howText), el("td", "", ax.map((a) => `${a.saved.name || a.saved.sub} → ${a.file}${a.fileMissing ? " (file missing)" : ""}`).join(", ")), fw);
+      tr.dataset.saved = dr.saved.drive;
+      tb.appendChild(tr);
+    }
+    out.replaceChildren(thead, tb);
+  } });
+  const saveRow = serRow("Save", btnRow(save), "Set backup of the checked axes + the project file");
+  const loadWrap = el("div", "de-btns ser-project-load");
+  loadWrap.append(sel, load, del);
+  return serBox("Projects", serTable([serRow("Project name", name), serRow("Content", kind), saveRow,
+    serRow("Load", loadWrap, "Best guess: serial number, then EtherCAT address, then bus position (same type and hardware only)")]), out);
+}
+
 // --- backup ------------------------------------------------------------------------------------------------------
 
 function serBackupBox() {
@@ -796,7 +898,9 @@ function serProgressBox() {
 }
 
 async function serLoadLists() {
-  const [sets, files, fw] = await Promise.all([api("GET", "/parsets"), api("GET", "/parfiles"), api("GET", "/firmware-files")]);
+  const [sets, files, fw, projects] = await Promise.all([api("GET", "/parsets"), api("GET", "/parfiles"), api("GET", "/firmware-files"),
+    api("GET", "/projects")]);
+  SER.projects = projects;
   SER.sets = sets;
   SER.files = files;
   SER.fw = fw;
@@ -838,7 +942,7 @@ async function openSerial() {
   SER_CONTROLS.length = 0;
   const body = $("page-body");
   body.replaceChildren();
-  body.appendChild(deGrid(serDrivesBox(), serBackupBox(), serRestoreBox(), serFirmwareBox(), serProgressBox(), serFilesBox()));
+  body.appendChild(deGrid(serDrivesBox(), serProjectBox(), serBackupBox(), serRestoreBox(), serFirmwareBox(), serProgressBox(), serFilesBox()));
   serUpdate();
   serStatuses();
   try { await serLoadLists(); } catch (e) { banner("Serial commissioning: " + e.message); }

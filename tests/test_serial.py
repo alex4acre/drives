@@ -219,3 +219,64 @@ class SerialTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProjectTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.bus = FakeBus()
+        self.bus.task_s = 0.3
+        self.bus.par_dir = os.path.join(self.tmp.name, "DRIVEConnect")
+        self.core = Core(os.path.join(self.tmp.name, "app"), self.bus, log=lambda *a: None, par_dir=self.bus.par_dir)
+        self.p = self.core.projects
+
+    def tearDown(self):
+        self.core.stop()
+        self.tmp.cleanup()
+
+    def wait(self):
+        end = time.monotonic() + 40
+        while self.core.serial.status()["state"] == "running" and time.monotonic() < end:
+            time.sleep(0.1)
+        return self.core.serial.status()
+
+    def test_save_and_load_same_machine(self):
+        os.makedirs(self.bus.par_dir, exist_ok=True)
+        open(os.path.join(self.bus.par_dir, "FWA-XD1-AXS-V-0610N-NN-00.fwa"), "w").write("x")
+        all_axes = AXES + [{"drive": XMD, "sub": "subdevice-1", "label": "XMD axis 2"}]
+        self.p.save("", all_axes, "line1")
+        self.assertEqual(self.wait()["state"], "done")
+        lst = self.p.list()
+        self.assertEqual([(x["name"], x["drives"], x["axes"]) for x in lst], [("line1", 2, 3)])
+        prj = self.p.get("line1")
+        xcs = next(d for d in prj["drives"] if d["drive"] == XCS[0])
+        self.assertEqual(xcs["firmware"], "FWA-XD1-AXS-V-0610N-NN-00")
+        self.assertEqual(xcs["firmwareFile"], "FWA-XD1-AXS-V-0610N-NN-00.fwa")
+        self.assertEqual(xcs["axes"][0]["file"], f"line1_{XCS[0]}_subdevice-0.par")
+        self.assertIn("line1", self.core.serial.sets())                     # the set is there too
+        r = self.p.load("", "line1")
+        self.assertTrue(all(x["how"] == "serial" for x in r["drives"]), r["drives"])
+        self.assertEqual(sorted((a["drive"], a["sub"]) for a in r["axes"]),
+                         sorted((a["drive"], a["sub"]) for a in all_axes))
+        self.assertEqual(next(x for x in r["drives"] if x["drive"] == XCS[0])["firmwareFile"], "FWA-XD1-AXS-V-0610N-NN-00.fwa")
+        with self.assertRaisesRegex(ValueError, "exists already"):
+            self.p.save("", AXES, "line1")
+        self.assertEqual(self.p.delete("line1"), {"deleted": "line1"})
+        self.assertEqual(self.p.list(), [])
+
+    def test_best_guess_other_machine(self):
+        from app.projects import match
+        saved = [{"serialNumber": "1", "ethercat": 1001, "deviceType": "XCS", "hardware": "W7"},
+                 {"serialNumber": "2", "ethercat": 1002, "deviceType": "XCS", "hardware": "W7"},
+                 {"serialNumber": "3", "ethercat": 1003, "deviceType": "XMD", "hardware": "W3"}]
+        current = [{"serialNumber": "9", "ethercat": 1008, "deviceType": "XCS", "hardware": "W7"},
+                   {"serialNumber": "2", "ethercat": 1009, "deviceType": "XCS", "hardware": "W7"},
+                   {"serialNumber": "8", "ethercat": 1003, "deviceType": "XCS", "hardware": "W7"}]
+        m = {si: (ci, how) for si, ci, how in match(saved, current)}
+        self.assertEqual(m[1], (1, "serial"))
+        self.assertEqual(m[0], (2, "position"))          # 1001 not there: the first drive on the bus now (1003)
+        self.assertEqual(m[2], (None, None))              # no XMD now: never an XCS
+        current[2]["deviceType"] = "XMD"; current[2]["hardware"] = "W3"
+        m = {si: (ci, how) for si, ci, how in match(saved, current)}
+        self.assertEqual(m[2], (2, "ethercat"))
+        self.assertEqual(m[0], (0, "type"))              # 1003 taken by the XMD: the next free XCS
