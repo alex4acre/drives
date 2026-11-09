@@ -185,7 +185,7 @@ GUESSED = {
 SCOPE_SIGNAL_SEL = ("P-0-0023.0.0", "P-0-0024.0.0", "P-0-0147.0.0", "P-0-0148.0.0")
 SCOPE_DATA = ("P-0-0021.0.0", "P-0-0022.0.0", "P-0-0145.0.0", "P-0-0146.0.0")
 SCOPE_SIGNALS = ("S-0-0000", "S-0-0036", "S-0-0040", "S-0-0047", "S-0-0051", "S-0-0080", "S-0-0084", "S-0-0189",
-                 "S-0-0347", "P-0-0048", "P-0-0440", "P-0-0136")
+                 "S-0-0347", "P-0-0048", "P-0-0440", "P-0-0136", "P-0-0115")     # P-0-0115: a binary signal
 SCOPE_WAVES = {"S-0-0040": (2000.0, 0.5), "S-0-0036": (2000.0, 0.5), "S-0-0051": (100.0, 0.5), "S-0-0047": (100.0, 0.5),
                "S-0-0084": (25.0, 2.0), "S-0-0080": (25.0, 2.0), "S-0-0189": (3.0, 1.0), "S-0-0347": (1.5, 2.0)}
 
@@ -255,6 +255,7 @@ class FakeAxis:
                 ("P-0-0036.0.0", binary(0), 0x00010001, "--", "--", "--"),
                 ("P-0-0037.0.0", binary(0), 0x70010001, "--", "--", "--"),
                 ("P-0-0027.0.0", "0", 0x00220001, "--", "--", "--"),
+                ("P-0-0025.0.0", "0x00000000", 0x00320001, "--", "--", "--"),   # trigger mask (hex, as a guess)
                 ("P-0-0136.0.0", binary(0), 0x00010001, "--", "--", "--"),
                 ("P-0-0150.0.0", "0", 0x70110001, "--", "--", "--")):
             self.set(idn, data, attr, unit=unit, lo=lo, hi=hi)
@@ -435,6 +436,14 @@ class FakeAxis:
         """Effects of plain writes: P-0-0028 bit 0 starts / stops the oscilloscope, P-0-0136 is the manual trigger."""
         if idn in ("P-0-0120.0.0", "P-0-1454.0.0"):
             self.setup_written(idn)
+            return
+        if idn == "P-0-0026.0.0":                 # the trigger signal sets P-0-0027's format (reference book)
+            sig = d.normalize_idn(self.params[idn]["data"]) if self.params[idn]["data"] not in ("S-0-0000", "P-0-0136") else None
+            shown = str((self.params.get(sig) or {}).get("data", "")) if sig else ""
+            lvl = self.params["P-0-0027.0.0"]
+            lvl["data"] = d.format_like(shown, 0) if shown.lower().startswith(("0b", "0x")) else "0"
+            lvl["unit"] = (self.params.get(sig) or {}).get("unit", "--") if sig else "--"
+            lvl["attribute"] = ((self.params.get(sig) or {}).get("attribute") or 0x00220001) & ~0x70000000 if sig else 0x00220001
             return
         if idn == "P-0-0136.0.0":
             on = d.parse_int(self.params[idn]["data"]) & 1

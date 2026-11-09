@@ -447,3 +447,10 @@ td.cmp-ref { overflow-wrap: anywhere; }
 .ser-project-load select { flex: 1 1 260px; width: auto; }
 .ser-project-match { margin-top: 8px; }
 .ser-project-match tr.k-warning td, .ser-project-match td.k-warning { color: var(--warn); }
+.ser-row-fw select.ser-sel { flex: 1 1 auto; min-width: 140px; }   /* firmware file + Install in the drive row (0.13) */
+
+/* "Open in new window" link in the header when the page is embedded in the ctrlX page (0.13) */
+.open-window { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--accent); text-decoration: none; font-size: 14px; }
+.open-window:hover { text-decoration: underline; }
+.open-window svg { width: 16px; height: 16px; fill: currentColor; }
+.open-window:not([hidden]) + #conn { margin-left: 12px; }

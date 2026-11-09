@@ -16,7 +16,8 @@
 
 const SCO = {
   axes: [],              // [{ drive, sub, label, signals: [4 IDNs, "S-0-0000" = off] }]; [0] = lead
-  trig: { signal: "manual", level: "0", edge: 1 },
+  trig: { signal: "manual", level: "0", edge: 1, mask: "" },
+  trigFmt: null,         // the trigger signal's { format, decimals, length, unit } (scTrigFormat)
   dt_us: 1000, values: 2000, after: 1000,
   sigs: {},              // "drive/sub" -> [IDN] (P-0-0149 of the axis)
   job: { state: "idle" },
@@ -75,7 +76,64 @@ function scLoad() {
 // --- the setup lives in the drives ---------------------------------------------------------------------------------
 
 const SC_SEL = ["P-0-0023", "P-0-0024", "P-0-0147", "P-0-0148"];             // signal of channel 1-4
-const SC_SETUP = ["P-0-0026", "P-0-0027", "P-0-0030", "P-0-0031", "P-0-0032", "P-0-0033"];   // trigger, level, edge, dt, values, after
+const SC_SETUP = ["P-0-0026", "P-0-0027", "P-0-0030", "P-0-0031", "P-0-0032", "P-0-0033", "P-0-0025"];   // trigger, level, edge, dt, values, after, mask
+
+// --- trigger level and mask in the trigger signal's own form (user 0.13) ---------------------------------------
+// The drive gives P-0-0027 the trigger signal's unit and format when P-0-0026 is chosen (reference book), so the page
+// shows the level the way the signal looks: binary 0b..., hex 0x..., or decimal with the signal's decimals and unit.
+// P-0-0025 (mask) is ANDed onto signal and level before the compare, for binary / hex / decimal integer signals only.
+const SC_MASKABLE = ["binary", "hex", "unsigned", "signed"];
+
+function scParseNum(text) {                  // "0b1010.0000", "0x00FF", "12.5", "-3" -> number (null if none)
+  const t = String(text ?? "").trim().replace(/[_ ]/g, "");
+  if (!t) return null;
+  if (/^0b[01.]+$/i.test(t)) return parseInt(t.slice(2).replace(/\./g, ""), 2);
+  if (/^0x[0-9a-f.]+$/i.test(t)) return parseInt(t.slice(2).replace(/\./g, ""), 16);
+  return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : null;
+}
+
+function scFmtNum(n, f) {                    // number -> text in the signal's format
+  if (n === null || n === undefined || !f) return n === null || n === undefined ? "" : String(n);
+  const bytes = parseInt(String(f.length || "").split(" ")[0], 10) || 2;
+  if (f.format === "binary") {
+    const bits = (n >>> 0).toString(2).padStart(bytes * 8, "0").slice(-bytes * 8);
+    return "0b" + bits.match(/.{1,4}/g).join(".");
+  }
+  if (f.format === "hex") return "0x" + (n >>> 0).toString(16).toUpperCase().padStart(bytes * 2, "0");
+  if (f.format === "float" || f.decimals) return Number(n).toFixed(f.decimals || 0);
+  return String(Math.round(n));
+}
+
+// the lead's trigger signal: its format, unit and decimals (read from the drive)
+async function scTrigFormat() {
+  const lead = SCO.axes[0];
+  const sig = SCO.trig.signal;
+  if (!lead || !sig || sig === "manual") { SCO.trigFmt = null; scShowTrigFmt(); return; }
+  try {
+    const [p] = await api("GET", axisUrl(lead.drive, lead.sub) + "/params?idns=" + encodeURIComponent(sig));
+    const a = (p && p.attribute) || {};
+    SCO.trigFmt = p && !p.error ? { format: a.format, decimals: a.decimals || 0, length: a.length, unit: p.unit && p.unit !== "--" ? p.unit : "" } : null;
+  } catch (e) {
+    SCO.trigFmt = null;
+  }
+  scShowTrigFmt();
+}
+
+function scShowTrigFmt() {
+  const u = SCO.ui;
+  if (!u) return;
+  const f = SCO.trigFmt;
+  const lv = scParseNum(SCO.trig.level);
+  if (f && lv !== null) { SCO.trig.level = scFmtNum(lv, f); u.level.value = SCO.trig.level; }
+  u.levelUnit.textContent = f ? f.unit : "";
+  u.level.title = f ? `Trigger level as the signal shows it (${f.format === "binary" ? "binary 0b…" : f.format === "hex" ? "hex 0x…" : f.unit || "number"}) (P-0-0027)` : "Trigger level in the signal's unit (P-0-0027)";
+  u.level.placeholder = f ? scFmtNum(0, f) : "0";
+  const maskable = !!f && SC_MASKABLE.includes(f.format) && (f.format === "binary" || f.format === "hex" || !f.decimals);   // whole numbers only
+  u.maskRow.hidden = !maskable;
+  const mv = scParseNum(SCO.trig.mask);
+  u.mask.value = maskable && mv ? scFmtNum(mv, { ...f, format: f.format === "binary" ? "binary" : "hex" }) : "";
+  u.mask.placeholder = maskable ? "none" : "";
+}
 const scSig = (v) => { const m = String(v || "").match(/[SP]-\d-\d{4}(\.\d+\.\d+)?/); return m ? m[0].replace(/\.0\.0$/, "") : SC_OFF; };
 const scNum = (v) => {
   const t = String(v === null || v === undefined ? "" : v).trim();
@@ -107,7 +165,9 @@ async function scReadDrives(full) {
   if (v) {
     const ts = scSig(v["P-0-0026"]);
     if (ts !== SC_OFF && ts !== "P-0-0136") {
-      SCO.trig = { signal: ts, level: String(v["P-0-0027"] === null ? "0" : v["P-0-0027"]).trim() || "0", edge: (scNum(v["P-0-0030"]) & 7) || 1 };
+      const m = scParseNum(v["P-0-0025"]);
+      SCO.trig = { signal: ts, level: String(v["P-0-0027"] === null ? "0" : v["P-0-0027"]).trim() || "0", edge: (scNum(v["P-0-0030"]) & 7) || 1,
+        mask: m && m !== 0xFFFFFFFF ? String(v["P-0-0025"]).trim() : "" };
     } else SCO.trig = { ...SCO.trig, signal: "manual" };                 // P-0-0136 = the app's manual trigger
     const dt = scNum(v["P-0-0031"]), n = scNum(v["P-0-0032"]), after = scNum(v["P-0-0033"]);
     if (dt >= 125) SCO.dt_us = Math.round(dt);
@@ -195,12 +255,36 @@ function openScopePage() {
   const trigSel = el("select", "de-select");
   trigSel.id = "sc-trig";
   trigSel.title = "What the lead axis triggers on: one of its signals (P-0-0026), or Manual = the Trigger now button";
-  trigSel.onchange = () => { SCO.trig.signal = trigSel.value; scSave(); scUpdate(); };
+  trigSel.onchange = () => { SCO.trig.signal = trigSel.value; scSave(); scUpdate(); scTrigFormat(); };
   const level = el("input", "de-box");
   level.id = "sc-level";
   level.value = SCO.trig.level;
   level.title = "Trigger level in the signal's unit (P-0-0027)";
-  level.onchange = () => { SCO.trig.level = level.value.trim() || "0"; scSave(); };
+  level.onchange = () => {
+    const n = scParseNum(level.value);
+    if (level.value.trim() && n === null) { level.classList.add("bad"); banner("Trigger level: enter a number (0b…, 0x… or decimal)"); return; }
+    level.classList.remove("bad");
+    SCO.trig.level = SCO.trigFmt ? scFmtNum(n ?? 0, SCO.trigFmt) : (level.value.trim() || "0");
+    level.value = SCO.trig.level;
+    scSave();
+  };
+  const levelUnit = el("span", "", "");
+  const mask = el("input", "de-box");
+  mask.id = "sc-mask";
+  mask.title = "Bit mask over signal and level before the compare (P-0-0025): only the 1-bits count. Empty = no mask";
+  mask.setAttribute("aria-label", "Trigger mask");
+  mask.onchange = () => {
+    const t = mask.value.trim();
+    const n = scParseNum(t);
+    if (t && (n === null || !Number.isInteger(n) || n < 0)) { mask.classList.add("bad"); banner("Trigger mask: 0b…, 0x… or a whole number; empty = no mask"); return; }
+    mask.classList.remove("bad");
+    SCO.trig.mask = n ? scFmtNum(n, { ...(SCO.trigFmt || {}), format: SCO.trigFmt && SCO.trigFmt.format === "binary" ? "binary" : "hex" }) : "";
+    mask.value = SCO.trig.mask;
+    scSave();
+  };
+  const maskRow = scRow("Mask", mask, "", "P-0-0025: only for binary, hex and whole-number trigger signals; 0 or empty = no mask");
+  maskRow.id = "sc-mask-row";
+  maskRow.hidden = true;
   const edges = el("div", "de-radios");
   edges.id = "sc-edge";
   for (const [bit, text, h] of [[1, "Rising", "From ≤ level to > level"], [2, "Falling", "From ≥ level to < level"], [4, "Equal", "When the signal equals the level"]]) {
@@ -324,7 +408,8 @@ function openScopePage() {
       scRow("Before the trigger", before, "ms", `The other axes are triggered up to ~${SC_GAP_MS} ms after the lead: they need at least that much before the trigger`)),
     gb("Trigger", { note: "Manual: Start, then Trigger now. The other axes always follow the lead." },
       deSelectRow("Signal of the lead", trigSel, true),
-      scRow("Level", level, "", "Trigger level in the signal's unit (P-0-0027)"),
+      (() => { const r = scRow("Level", level, "", "Trigger level as the trigger signal shows it (P-0-0027)"); r.lastChild.appendChild(levelUnit); return r; })(),
+      maskRow,
       tRow("Edge", edges, "P-0-0030: when the trigger fires")),
     gb("Control",
       tRow("Recording", btns),
@@ -337,7 +422,7 @@ function openScopePage() {
   boxes.forEach(deOpenBox);
   body.appendChild(deGrid(...boxes));
 
-  SCO.ui = { addSel, addBtn, trigSel, level, edges, start, stop, trigNow, state, axState, dur, before };
+  SCO.ui = { addSel, addBtn, trigSel, level, levelUnit, mask, maskRow, edges, start, stop, trigNow, state, axState, dur, before };
   scAxesTable(gen);
   scReadDrives(true).then(() => { if (gen === SCO.gen) { scFillSetup(); scAxesTable(gen); } });
   // channels added from the main window: read them again when this window gets the focus back
@@ -359,6 +444,7 @@ function scFillSetup() {
   const u = SCO.ui;
   for (const [id, k] of [["sc-dt", "dt_us"], ["sc-values", "values"], ["sc-after", "after"]]) { const i = $(id); if (i) i.value = String(SCO[k]); }
   u.level.value = SCO.trig.level;
+  scTrigFormat();
   u.edges.querySelectorAll("input").forEach((x) => { x.checked = !!(SCO.trig.edge & x.dataset.bit); });
   scTrigOptions();
   scUpdate();
@@ -501,7 +587,7 @@ function scUpdate() {
   const manual = SCO.trig.signal === "manual";
   document.querySelectorAll("#sc-axes select, #sc-axes input, #sc-axes button, #sc-trig, #sc-dt, #sc-values, #sc-after")
     .forEach((x) => { x.disabled = run; });
-  for (const x of [u.level, ...document.querySelectorAll("#sc-edge input")]) x.disabled = run || manual;
+  for (const x of [u.level, u.mask, ...document.querySelectorAll("#sc-edge input")]) x.disabled = run || manual;
   const noAdd = run || !u.addSel.options.length || SCO.axes.length >= 8;
   u.addSel.disabled = u.addBtn.disabled = noAdd;
   u.dur.textContent = nice((SCO.dt_us * SCO.values) / 1000);
@@ -527,7 +613,7 @@ function scUpdate() {
 
 async function scStart(gen) {
   const cfg = { axes: SCO.axes.map((a) => ({ drive: a.drive, sub: a.sub, label: a.label, signals: a.signals })),
-    trigger: { signal: SCO.trig.signal, level: SCO.trig.level, edge: SCO.trig.edge }, dt_us: SCO.dt_us, values: SCO.values, after: SCO.after };
+    trigger: { signal: SCO.trig.signal, level: SCO.trig.level, edge: SCO.trig.edge, mask: SCO.trig.signal === "manual" || SCO.ui.maskRow.hidden ? "" : SCO.trig.mask || "" }, dt_us: SCO.dt_us, values: SCO.values, after: SCO.after };
   try {
     SCO.job = await api("POST", "/scope", cfg);
     banner(SCO.trig.signal === "manual" ? "Oscilloscope started: press Trigger now" : "Oscilloscope started: waiting for the trigger", true);

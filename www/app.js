@@ -963,7 +963,19 @@ $("read-all").onclick = async () => {
 
 // --- start ---------------------------------------------------------------------------------------------
 
+// shown embedded in the ctrlX page (sidebar Configuration / Oscilloscope, user 0.13): a link to the same page in its
+// own window near the top. Not in a page that already is its own window, not on the serial page (stays embedded).
+function openWindowLink() {
+  let embedded = true;
+  try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+  const a = $("open-window");
+  if (!a) return;
+  a.hidden = !embedded || SERIAL_VIEW;
+  a.href = location.href;
+}
+
 async function start() {
+  openWindowLink();
   try {
     S.config = await api("GET", "/config");
   } catch (e) { /* defaults */ }

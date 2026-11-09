@@ -23,16 +23,16 @@
         "items": [
           {
             "id": "drives-main",
-            "title": "Drives",
+            "title": "Configuration",
             "link": "/drives/?token=${bearertoken}",
-            "target": "_blank",
+            "target": "embedded",
             "items": []
           },
           {
             "id": "drives-scope",
             "title": "Oscilloscope",
             "link": "/drives/scope?token=${bearertoken}",
-            "target": "_blank",
+            "target": "embedded",
             "items": []
           },
           {
@@ -52,7 +52,7 @@
         "description": "Drive engineering in the browser via the DRIVE Connect app",
         "icon": "bosch-ic-automation",
         "link": "/drives/?token=${bearertoken}",
-        "target": "_blank"
+        "target": "embedded"
       }
     ]
   },

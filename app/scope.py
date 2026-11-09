@@ -10,7 +10,8 @@ The drive oscilloscope (reference book 0x2BC0..0x2BCA; read on the XCS2, X3 2026
                            the signal), the fake did raw hex before 0.6.2: both are read
   P-0-0031 time resolution (µs, rounded by the drive to a multiple of its cycle), P-0-0032 values to record (max.
   8192), P-0-0033 values after the trigger, P-0-0150 valid values
-  P-0-0026 trigger signal, P-0-0027 level, P-0-0030 edge bits (bit 0 rising: from <= level to > level, bit 1
+  P-0-0026 trigger signal (it also sets P-0-0027's unit and display format), P-0-0027 level, P-0-0025 mask,
+  P-0-0030 edge bits (bit 0 rising: from <= level to > level, bit 1
   falling, bit 2 equal)
   P-0-0028 control (bit 0 start, bit 1 external trigger with offset measurement: not used here)
   P-0-0029 status (bit 0 recording, 1 trigger armed, 2 internal trigger, 3 trigger done, 4 values ready, 7 error)
@@ -34,6 +35,8 @@ SEL = ("P-0-0023.0.0", "P-0-0024.0.0", "P-0-0147.0.0", "P-0-0148.0.0")
 DATA = ("P-0-0021.0.0", "P-0-0022.0.0", "P-0-0145.0.0", "P-0-0146.0.0")
 CONTROL, STATUS, MANUAL = "P-0-0028.0.0", "P-0-0029.0.0", "P-0-0136.0.0"
 TRIG_SIGNAL, LEVEL, EDGE, AFTER = "P-0-0026.0.0", "P-0-0027.0.0", "P-0-0030.0.0", "P-0-0033.0.0"
+MASK = "P-0-0025.0.0"       # trigger mask: ANDed onto signal and level before the compare (binary/hex/decimal signals;
+                            # 0 or 0xFFFFFFFF = no mask, reference book 0x2BCA:03)
 DT, SIZE, VALID, TRIG_TIME = "P-0-0031.0.0", "P-0-0032.0.0", "P-0-0150.0.0", "P-0-0035.0.1"
 OFF = "S-0-0000"
 MAX_AXES, MAX_VALUES = 8, 8192
@@ -54,6 +57,21 @@ def parse_trigger_time(text):
     except ValueError:
         return None
     return None if coarse == 0 else coarse + fine
+
+
+def level_text(shown, text):
+    """The trigger level written the way P-0-0027 shows its value (the trigger signal's format): binary 0b..., hex
+    0x..., else the decimal text as given. A level typed as 0b/0x for a decimal signal is written as its number."""
+    t = str(text or "0").strip()
+    cur = str(shown or "").strip().lower()
+    n = d.parse_int(t)
+    if cur.startswith(("0b", "0x")):
+        if n is None:
+            raise ValueError(f"trigger level {t!r}: the trigger signal is {'binary' if cur.startswith('0b') else 'hex'}, enter a whole number")
+        return d.format_like(shown, n)
+    if t.lower().startswith(("0b", "0x")) and n is not None:
+        return str(n)
+    return t
 
 
 def scope_value(text, attribute=None):
@@ -123,10 +141,13 @@ def validate(cfg) -> dict:
         sig = short_idn(sig)
     edge = _num(trig.get("edge", 1), "trigger.edge", 1, 7)
     level = str(trig.get("level", "0")).strip() or "0"
-    if not re.match(r"^-?\d+(\.\d+)?$", level):
-        raise ValueError('"trigger.level" must be a number')
+    if not (re.match(r"^-?\d+(\.\d+)?$", level) or d.parse_int(level) is not None):
+        raise ValueError('"trigger.level" must be a number (decimal, 0b... or 0x...)')
+    mask = str(trig.get("mask") or "").strip()
+    if mask and d.parse_int(mask) is None:
+        raise ValueError('"trigger.mask" must be 0b..., 0x... or a whole number')
     values = _num(cfg.get("values", 1000), "values", 2, MAX_VALUES)
-    return {"axes": out, "trigger": {"signal": sig, "level": level, "edge": edge},
+    return {"axes": out, "trigger": {"signal": sig, "level": level, "edge": edge, "mask": mask},
             "dt_us": _num(cfg.get("dt_us", 1000), "dt_us", 125, 8_000_000), "values": values,
             "after": _num(cfg.get("after", values // 2), "after", 0, values - 1)}
 
@@ -166,6 +187,17 @@ class ScopeJob:
     def _read(self, bus, a, idn):
         raw = bus.read(self._path(a, idn))
         return self.core._param(idn, raw)
+
+    def _mask(self, bus, a, text):
+        """P-0-0025: the mask, or 0 (= none). A drive without it is left alone when no mask is wanted."""
+        try:
+            shown = self._read(bus, a, MASK)["value"]
+        except BusError:
+            if text:
+                raise RuntimeError(f"{a['label']}: the drive has no trigger mask (P-0-0025)") from None
+            return
+        self._write(bus, a, MASK, d.format_like(shown, d.parse_int(text) or 0) if str(shown).lower().startswith(("0b", "0x"))
+                    else str(d.parse_int(text) or 0))
 
     def _word(self, bus, a, idn):
         return d.parse_int(self._read(bus, a, idn)["value"]) or 0
@@ -253,12 +285,15 @@ class ScopeJob:
             self._write(bus, a, AFTER, cfg["after"])
             if a is cfg["axes"][0] and t["signal"] != "manual":
                 self._write(bus, a, TRIG_SIGNAL, t["signal"])
-                self._write(bus, a, LEVEL, t["level"])
+                # P-0-0027 now has the signal's format: a binary/hex level goes in written that way (user 0.13)
+                self._write(bus, a, LEVEL, level_text(self._read(bus, a, LEVEL)["value"], t["level"]))
                 self._write(bus, a, EDGE, t["edge"])
+                self._mask(bus, a, t.get("mask") or "")
             else:                                       # followers and a manual lead: P-0-0136 rising over 0
                 self._write(bus, a, TRIG_SIGNAL, "P-0-0136")
                 self._write(bus, a, LEVEL, "0")
                 self._write(bus, a, EDGE, 1)
+                self._mask(bus, a, "")
             return self._read(bus, a, DT)["value"]
         dts = self._each(one, cfg["axes"])
         if self.cancel.is_set():

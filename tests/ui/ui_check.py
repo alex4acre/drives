@@ -51,7 +51,7 @@ if (new Set(gs.map(g => Math.round(g.getBoundingClientRect().width))).size > 1) 
 const rows = {};
 gs.forEach(g => { const r = g.getBoundingClientRect(); (rows[Math.round(r.top)] ??= []).push(Math.round(r.height)); });
 if (Object.values(rows).some(h => new Set(h).size > 1)) bad.push('box heights differ in a row');
-const xs = new Set([...document.querySelectorAll('#page-body table.de-t td.de-v')].filter(td => !td.closest('.folded')).map(td =>
+const xs = new Set([...document.querySelectorAll('#page-body table.de-t td.de-v')].filter(td => !td.closest('.folded') && td.offsetParent !== null).map(td =>
   Math.round(td.getBoundingClientRect().left - td.closest('fieldset').getBoundingClientRect().left)));
 if (xs.size > 1) bad.push('value columns at x ' + [...xs].join('/'));
 if ([...document.querySelectorAll('#page-body table.de-t tr')].some(r => r.offsetHeight && r.offsetHeight < 29)) bad.push('row under 30 px');
@@ -581,6 +581,16 @@ try:
     b.shot("6d-scope")
     b.js("$('scope-chart').scrollIntoView()")
     b.shot("6e-scope-chart")
+    # 0.13: trigger level in the trigger signal's form; bit mask only for binary / hex / whole-number signals
+    b.until("[...$('sc-trig').options].some(o => o.value === 'P-0-0115')", 10)
+    b.js("$('sc-trig').value = 'P-0-0115'; $('sc-trig').dispatchEvent(new Event('change'))")
+    b.check(b.until("$('sc-level').value.startsWith('0b') && !$('sc-mask-row').hidden", 10), "binary trigger signal: level shown as 0b…, mask offered")
+    b.js("$('sc-level').value = '5'; $('sc-level').dispatchEvent(new Event('change'))")
+    b.check(b.until("$('sc-level').value === '0b0000.0000.0000.0101'"), "level typed as 5 is shown in the signal's binary form")
+    b.js("$('sc-mask').value = '0x0f'; $('sc-mask').dispatchEvent(new Event('change'))")
+    b.check(b.until("$('sc-mask').value === '0b0000.0000.0000.1111'"), "mask shown like the signal")
+    b.js("$('sc-trig').value = 'S-0-0040'; $('sc-trig').dispatchEvent(new Event('change'))")
+    b.check(b.until("$('sc-mask-row').hidden && !$('sc-level').value.startsWith('0b')", 10), "decimal signal with decimals: no mask, level as a number")
     # manual trigger
     setnum("sc-values", 60)
     setnum("sc-after", 20)
@@ -875,8 +885,12 @@ try:
                  " && document.querySelectorAll('.ser-drives button[data-act=\"Restore axis\"]').length === 3"),
             "every axis row has its own Back up and Restore (0.11: always shown)")
     b.check(b.js("return !document.querySelector('input[name=\"ser-backup\"]') && !document.querySelector('button[data-act=\"Select all\"]')"
-                 " && !document.querySelector('select[aria-label=\"Parameter file for the checked axes\"]') && !document.querySelector('button[data-act=\"Apply to checked\"]')"),
-            "0.11: no backup option buttons, no All/None buttons, no restore file selector")
+                 " && !document.querySelector('select[aria-label=\"Parameter file for the checked axes\"]') && !document.querySelector('button[data-act=\"Apply to checked\"]')"
+                 " && !document.querySelector('select[aria-label=\"Parameter set\"]')"),
+            "0.11/0.13: no backup option buttons, no All/None buttons, no restore file selector, no parameter set drop-down")
+    b.check(b.js("return document.querySelectorAll('.ser-drives button[data-act=\"Install firmware\"]').length === 2"
+                 " && [...document.querySelectorAll('.ser-drives button[data-act=\"Install firmware\"]')].every(x => x.disabled)"),
+            "0.13: an Install button in each drive row, locked until a firmware file is chosen")
     b.check(b.js(f"const r = document.querySelector('tr[data-axis=\"{XCSAX}\"]'), bt = r.querySelector('button[data-act=\"Back up axis\"]'), sel = r.querySelector('select.ser-kind');"
                  " return Math.abs(bt.getBoundingClientRect().height - sel.getBoundingClientRect().height) <= 1"),
             "row Back up button as tall as the drop-downs")
@@ -987,6 +1001,9 @@ try:
     b.js(f"{BTN.format('Apply firmware to all')}.click()")
     b.check(b.until("[...document.querySelectorAll('.ser-drives select[data-drive]')].every(s => s.value === 'FWA-XD1-AXS-V-0612N-NN-00.fwa')"), "apply to all: every drive gets the file")
     b.check(b.until("$('ser-fw-order').textContent === 'XMD2 @1009 → XCS2 @1008'"), "restart order: last drive on the bus first")
+    b.check(b.until("[...document.querySelectorAll('.ser-drives button[data-act=\"Install firmware\"]')].every(x => !x.disabled)"), "Install enabled once the drive has a firmware file")
+    b.check(b.js("const r = document.querySelector('tr.ser-drive[data-drive=\"XMD-7260207098639\"]'), bt = r.querySelector('button[data-act=\"Install firmware\"]'), sel = r.querySelector('select[data-drive]');"
+                 " return Math.abs(bt.getBoundingClientRect().height - sel.getBoundingClientRect().height) <= 1"), "Install as tall as the firmware drop-down")
     b.check(b.js("return new Set([...document.querySelectorAll('#page-body fieldset > table .de-btns > button')].map(x => Math.round(x.getBoundingClientRect().width)).filter(w => w > 0)).size === 1"),
             "serial commissioning: every button the same width")
     b.js("document.querySelector('input[name=\"ser-restart\"][value=\"manual\"]').click()")
@@ -1006,6 +1023,17 @@ try:
     b.check(b.js("return [...document.querySelectorAll('.ser-progress tbody tr td:last-child')].every(td => td.textContent.endsWith('FWA-XD1-AXS-V-0612N-NN-00'))"),
             "new firmware read back after the restart")
     b.shot("9-serial")
+    # 0.13: Install in one drive row = that drive alone
+    b.js("window.confirm = (m) => { window.__conf = m; return true; }")
+    b.js("document.querySelector('button[data-act=\"Install firmware\"][data-drive=\"XMD-7260207098639\"]').click()")
+    b.check(b.until("SER_JOB_ONE()".replace("SER_JOB_ONE()", "$('ser-state').textContent.includes('drives wait for Restart drives') || $('ser-state').textContent.startsWith('Firmware')"), 60)
+            and b.until("document.querySelectorAll('.ser-progress tbody tr').length === 1", 10), "row Install: a firmware job for that one drive")
+    b.check(b.js("return window.__conf.startsWith('Install FWA-XD1-AXS-V-0612N-NN-00.fwa into XMD2')"), "row Install asks first, names file and drive")
+    # 0.13: embedded in the ctrlX page -> "Open in new window" link at the top; not shown in its own window
+    b.check(b.js("return $('open-window').hidden"), "own window: no 'Open in new window' link")
+    b.js(f"const f = document.createElement('iframe'); f.id = '__emb'; f.src = {URL!r} + '?token=dev'; f.style.width = '1200px'; f.style.height = '400px'; document.body.appendChild(f)")
+    b.check(b.until("(() => { const d = $('__emb').contentDocument; const a = d && d.getElementById('open-window'); return !!a && !a.hidden && a.target === '_blank' && a.href.includes('token=dev'); })()", 15),
+            "embedded: 'Open in new window' link at the top, same page in a new tab")
 finally:
     b.close()
 sys.exit(b.finish())

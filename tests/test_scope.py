@@ -110,6 +110,20 @@ class ScopeJobTest(unittest.TestCase):
         self.core.save_recording(dict(rec, name="two drives"))
         self.assertEqual(self.core.recording("two drives")["channels"][3]["axis"], "XMD 2")
 
+    def test_binary_trigger_level_and_mask(self):
+        """0.13: P-0-0027 takes the trigger signal's format (binary here), P-0-0025 the mask."""
+        self.core.scope.start({"axes": [dict(XCS, signals=["S-0-0040"])],
+                               "trigger": {"signal": "P-0-0115", "level": "5", "edge": 1, "mask": "0x0F"},
+                               "dt_us": 1000, "values": 100, "after": 50})
+        st = self.finish()
+        self.assertEqual(st["state"], "done", st)
+        ps = {p["idn"]: p["value"] for p in self.core.read_params("", XCS["drive"], XCS["sub"], ["P-0-0027", "P-0-0025"])}
+        self.assertEqual(ps["P-0-0027.0.0"], "0b0000.0000.0000.0101")
+        self.assertEqual(ps["P-0-0025.0.0"], "0x0000000F")
+        with self.assertRaises(ValueError):
+            self.core.scope.start({"axes": [dict(XCS, signals=["S-0-0040"])],
+                                   "trigger": {"signal": "P-0-0115", "level": "0", "edge": 1, "mask": "lots"}})
+
     def test_manual_trigger(self):
         self.core.scope.start({"axes": [dict(XMD1, signals=["S-0-0084"]), dict(XCS, signals=["S-0-0084"])],
                                "trigger": {"signal": "manual"}, "dt_us": 2000, "values": 300, "after": 100})

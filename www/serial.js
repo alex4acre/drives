@@ -211,7 +211,7 @@ function serAxisRestore(drv, ax) {
   b.dataset.axis = k;
   b.onclick = async () => {
     const file = serMappedFile(drv.id, ax.id);
-    if (!file || !window.confirm(`Restore ${serAxisLabel(drv, ax)} from ${file} into parameter set ${SER.parset}?\n\n`
+    if (!file || !window.confirm(`Restore ${serAxisLabel(drv, ax)} from ${file}?\n\n`
       + "The axis is switched to PM for the load and stays in PM. Its parameters are overwritten.")) return;
     b.disabled = true;
     try {
@@ -228,7 +228,7 @@ function serAxisRestore(drv, ax) {
     const file = serMappedFile(drv.id, ax.id);
     b.disabled = serBusy() || running || !file;
     b.title = serBusy() ? "A serial job is running" : running ? "A backup or restore of this axis is running"
-      : !file ? "Choose a parameter file in this row first" : `Loads ${file} into this axis (parameter set ${SER.parset})`;
+      : !file ? "Choose a parameter file in this row first" : `Loads ${file} into this axis`;
   } };
 }
 
@@ -348,7 +348,26 @@ function serDrivesBox() {
     fwSel.dataset.drive = drv.id;
     fwSel.onchange = () => { if (fwSel.value) SER.fwmap[drv.id] = fwSel.value; else delete SER.fwmap[drv.id]; serUpdate(); };
     const fwTd = el("td");
-    fwTd.appendChild(fwSel);
+    const fwWrap = el("div", "ser-row-backup ser-row-fw");
+    const inst = el("button", "btn", "Install");                // user 0.13: this drive's firmware on its own
+    inst.dataset.act = "Install firmware";
+    inst.dataset.drive = drv.id;
+    inst.onclick = async () => {
+      const file = SER.fwmap[drv.id];
+      if (!file || !window.confirm(`Install ${file} into ${serDriveName(drv.id)}?\n\nThe drive is switched to CM and downloads (can't be stopped). Drive enable must be off. `
+        + (SER.restart === "manual" ? "It restarts when you press Restart drives." : "It restarts (C6400) when the download is done."))) return;
+      inst.disabled = true;
+      try {
+        SER.job = await api("POST", "/serial/firmware", { items: [{ drive: drv.id, label: serDriveName(drv.id), file }], restart: SER.restart || "auto" });
+        banner("Install firmware: started", true);
+        serPoll();
+      } catch (e) {
+        banner("Install firmware: " + e.message);
+      }
+      serUpdate();
+    };
+    fwWrap.append(fwSel, inst);
+    fwTd.appendChild(fwWrap);
     const dProg = serProgressCell(() => serJobItem(drv.id, null));
     dr.append(td0, el("td", "", serDriveName(drv.id)), dProg.td, el("td", "", ecOf(drv) ? String(ecOf(drv)) : "–"),
       el("td", "", (axes[0] && axes[0].hardware) || "–"), el("td", "", (axes[0] && axes[0].firmware) || "–"), el("td"), el("td"),
@@ -366,6 +385,9 @@ function serDrivesBox() {
       fwSel.value = keep;
       if (fwSel.value !== keep) delete SER.fwmap[drv.id];
       fwSel.disabled = serBusy();
+      inst.disabled = serBusy() || !SER.fwmap[drv.id];
+      inst.title = serBusy() ? "A serial job is running" : !SER.fwmap[drv.id] ? "Choose a firmware file for this drive first"
+        : `Downloads ${SER.fwmap[drv.id]} into this drive, then restarts it (${(SER.restart || "auto") === "manual" ? "with Restart drives" : "automatically"})`;
     } });
     for (const ax of axes) {
       const k = serKey(drv.id, ax.id);
@@ -575,11 +597,6 @@ function serBackupBox() {
 function serRestoreBox() {
   // no file selector here (user 0.11): each axis row has its parameter file and its own Restore; this one restores
   // every CHECKED axis that has a parameter file, all at once
-  const psel = el("select", "de-select");
-  for (const n of [0, 1, 2]) psel.appendChild(serOption(String(n), "Parameter set " + n));
-  psel.title = "The drive's parameter set the files are loaded into (also for the Restore buttons in the rows)";
-  psel.setAttribute("aria-label", "Parameter set");
-  psel.onchange = () => { SER.parset = +psel.value; serUpdate(); };
   const items = () => { const pick = new Set(serAxes().map((a) => serKey(a.drive, a.sub))); return serRestoreItems().filter((a) => pick.has(serKey(a.drive, a.sub))); };
   const go = serButton("Restore", "Restore parameters", () => {
     const it = items();
@@ -589,11 +606,10 @@ function serRestoreBox() {
   }, "Loads every checked axis's parameter file, all at once", () => items().length > 0, "Check axes that have a parameter file in their row", "btn primary");
   const count = el("output", "de-out");
   SER_CONTROLS.push(go, { update() {
-    psel.value = String(SER.parset);
     const n = items().length, all = serRestoreItems().length;
     count.textContent = n ? `${n} checked axes with a parameter file` : all ? `${all} axes have a file, none of them checked` : "No axis has a parameter file";
   } });
-  return serBox("Restore checked axes", serTable([serRow("Into", psel), serRow("Axes", count),
+  return serBox("Restore checked axes", serTable([serRow("Axes", count),
     serRow("Restore", btnRow(go), "Axes are switched to PM for the load and stay in PM")]));
 }
 
