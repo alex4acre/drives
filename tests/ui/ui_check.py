@@ -870,9 +870,10 @@ try:
     b.check(b.js(f"return {BTN.format('Restart drives')}.disabled"), "nothing to restart yet")
     b.js(f"{BTN.format('Firmware download')}.click()")
     b.check(b.js("return window.__conf.includes('at the same time') && window.__conf.includes('Restart drives')"), "confirm: parallel, manual restart")
-    b.check(b.until("$('ser-state').textContent.includes('1 drives wait for Restart drives')", 60), "XMD downloaded, waits for the restart")
-    b.check(b.js("return [...document.querySelectorAll('.ser-progress tbody tr')].some(r => r.classList.contains('st-failed') && r.textContent.includes('drive enable'))"),
-            "XCS (drive enabled) failed, XMD went on")
+    # XCS may or may not still be enabled here (earlier checks change it); refusal + "the others go on" is a unit test
+    b.check(b.until("$('ser-state').textContent.includes('drives wait for Restart drives')", 60), "downloaded drives wait for the restart")
+    b.check(b.js("return [...document.querySelectorAll('.ser-progress tbody tr.st-downloaded')].some(r => r.textContent.includes('XMD'))"),
+            "XMD downloaded")
     b.check(b.until(f"!{BTN.format('Restart drives')}.disabled"), "Restart drives possible")
     b.js(f"{BTN.format('Restart drives')}.click()")
     b.check(b.until("$('ser-state').textContent.startsWith('Restart: done')", 60), "restart done")
