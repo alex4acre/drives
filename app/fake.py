@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 
-"""The simulated ctrlX of drive-engineering (DRIVE_ENGINEERING_FAKE=1 and the unit tests): the DRIVE Connect app's
+"""The simulated ctrlX of drives (DRIVES_FAKE=1 and the unit tests): the DRIVE Connect app's
 devices/drives tree with two drives.
 
 Shapes as DRIVE Connect 4.6.3 answered on the X3 at .22 (2026-11-06, XCS2-W0007 with AXS-V-0610): drive info

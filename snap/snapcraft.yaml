@@ -1,11 +1,11 @@
-name: drive-engineering
-title: Drive Engineering
-version: "0.9.0"
+name: drives
+title: Drives
+version: "0.10.0"
 summary: Drive engineering in the browser via the DRIVE Connect app
 description: |
   Drive engineering in the browser via the DRIVE Connect app
-  Web UI at https://<ctrlx>/drive-engineering (sidebar entry "Drive Engineering"), Data Layer nodes under drive-engineering/...,
-  configuration in the app data of the active configuration (drive-engineering/config.json).
+  Web UI at https://<ctrlx>/drives (sidebar entry "Drives"), Data Layer nodes under drives/...,
+  configuration in the app data of the active configuration (drives/config.json).
 base: core24
 confinement: strict
 grade: stable
@@ -17,7 +17,7 @@ platforms:
     build-for: [arm64]
 
 apps:
-  drive-engineering:
+  drives:
     command: bin/run.sh
     environment:
       LD_LIBRARY_PATH: $SNAP/usr/lib

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Drive Engineering: the controls of the dialog pages and the Scaling dialog.
+// Drives: the controls of the dialog pages and the Scaling dialog.
 //
 // Pages group their parameters like ctrlX DRIVE Engineering does, but drawn with plain HTML: each group is a
 // <fieldset> holding a table (Setting | Value | Unit). Bits are radio buttons and check boxes, status bits are

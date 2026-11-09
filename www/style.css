@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Drive Engineering: ctrlX OS look (tokens measured on ctrlX OS 4.6, see robot-configurator 1.0.14) and the
+/* Drives: ctrlX OS look (tokens measured on ctrlX OS 4.6, see robot-configurator 1.0.14) and the
    DRIVE Engineering layout: status bar, tree on the left, parameter table. Basic elements: framework/base.css. */
 
 @font-face { font-family: "Bosch Sans"; font-weight: 400; src: url("/media/BoschSans-Regular-OCP2UZFG.woff2") format("woff2"); }
@@ -101,7 +101,20 @@ input { border-radius: 0; }
 .mode.on, .mode.on:disabled { background: var(--accent); color: #fff; cursor: default; opacity: 1; }
 
 /* --- layout ------------------------------------------------------------------------------------- */
-.layout { flex: 1; display: grid; grid-template-columns: 320px minmax(0, 1fr) auto; min-height: 0; }
+.layout { flex: 1; display: grid; grid-template-columns: 320px minmax(0, 1fr); min-height: 0; }
+/* 0.10: the band with search + axis status spans the page and the watchlist; below it the page and the watchlist */
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.axisbar { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px; background: var(--band); border-bottom: 1px solid var(--line); }   /* status on top, search under it (user) */
+.axisbar[hidden] { display: none; }
+.axisbar .search-card { min-height: 40px; background: var(--card); border: 1px solid var(--line); border-bottom: 1px solid #000; }
+.axisbar .search-card input { width: 100%; }
+.main-row { flex: 1; display: flex; min-height: 0; }
+.main-row > .work { flex: 1; }
+.watch-resize { width: 6px; margin-right: -6px; z-index: 3; cursor: col-resize; flex: none; position: relative; }
+.watch-resize:hover, .watch-resize.drag { background: var(--accent); opacity: .4; }
+.axis-name { cursor: text; }
+.axis-name:hover { text-decoration: underline dotted; }
+.axis-name-edit { width: 220px; }
 .tree { background: var(--card); border-right: 1px solid var(--line); overflow: auto; }
 .tree-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -172,8 +185,8 @@ input { border-radius: 0; }
 .tree-title { color: var(--text); font-weight: 500; padding: 2px 6px; }
 .tree-title.sel { background: var(--info-bg); }
 .statusbar .search input { width: 200px; }
-.statusbar { margin: 12px 16px 0; border: 1px solid var(--line); flex-wrap: wrap; }   /* card on the axis page (user) */
-.statusbar.off-page { display: none; }
+.axisbar .statusbar { order: -1; margin: 0; border: 1px solid var(--line); flex-wrap: wrap; }   /* full-width card, ON TOP of the search (user) */
+.axisbar .statusbar[hidden] { display: none; }
 
 #drives { background: var(--card); margin-top: 12px; }
 #drives th { font-weight: 500; }
@@ -321,7 +334,7 @@ table.de-conn tbody tr[onclick], #bk-files tbody tr { cursor: pointer; }
 .scope-table caption { text-align: left; color: var(--muted); padding: 4px 0; caption-side: top; }
 
 /* oscilloscope window (index.html?view=scope): no tree, no axis status bar */
-body.scope-window .tree, body.scope-window #statusbar, body.scope-window .watch { display: none !important; }
+body.scope-window .tree, body.scope-window #axisbar, body.scope-window .watch, body.scope-window .watch-resize { display: none !important; }
 body.scope-window .layout { grid-template-columns: 1fr; }
 /* right-click menu: add a parameter to the oscilloscope */
 .ctx-menu { position: fixed; z-index: 1000; background: var(--card); border: 1px solid var(--line); border-radius: 4px;
@@ -331,12 +344,13 @@ body.scope-window .layout { grid-template-columns: 1fr; }
 .ctx-item:disabled { color: var(--muted); cursor: default; }
 
 /* watchlist panel (www/watch.js): open 380 px, closed a 40 px strip with the title upright */
-.watch { width: 380px; background: var(--card); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.watch { width: var(--watch-w, 380px); background: var(--card); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 .watch-head { display: flex; align-items: center; gap: 6px; padding: 6px 10px 6px 4px; border-bottom: 1px solid var(--line); }
 .watch-title { flex: 1; font-size: 15px; font-weight: 500; margin: 0; white-space: nowrap; }
 .watch-body { flex: 1; overflow: auto; }
 .watch-toggle svg { transition: transform .15s; }
 .watch:not(.open) { width: 40px; }
+.watch:not(.open) ~ .watch-resize, .main-row:has(.watch:not(.open)) .watch-resize { cursor: default; pointer-events: none; }
 .watch:not(.open) .watch-head { flex-direction: column; padding: 6px 0; border-bottom: 0; }
 .watch:not(.open) .watch-toggle svg { transform: rotate(180deg); }
 .watch:not(.open) .watch-title { writing-mode: vertical-rl; padding-top: 8px; }
@@ -374,6 +388,36 @@ button.jog.on { background: var(--accent); color: var(--accent-text, #fff); bord
 .ser-progress tr.st-skipped td { color: var(--muted); }
 input.ser-file { max-width: 260px; }
 .ser-drives:not(.ser-per-axis) .ser-col-backup { display: none; }
+.ser-drives td.ser-axis-check { padding-left: 24px; }                 /* indented like the axis name (user) */
+.ser-row-backup { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ser-row-backup select.ser-kind { width: 90px; }
+.ser-row-backup > button { width: 90px; }
+.ser-row-prog { min-width: 200px; max-width: 340px; }
+.ser-row-prog-line { white-space: nowrap; }
+.ser-row-prog-detail { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.ser-row-prog-detail.k-error { color: var(--err); }
+.ser-row-prog-detail.k-warning { color: var(--warn); }
+.ser-row-prog progress { width: 70px; vertical-align: middle; margin-right: 6px; }
+.ser-row-prog.idle progress { visibility: hidden; }
+.ser-row-prog-text { font-size: 12px; }
+.ser-row-prog-text.k-error { color: var(--err); }
+.ser-row-prog-text.k-warning { color: var(--warn); }
+.ser-row-prog-text.k-ok { color: var(--ok); }
+.ser-file-tabs { margin: 4px 0 10px; }
+.ser-drop { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 64px; border: 2px dashed var(--line);
+  color: var(--muted); cursor: pointer; background: var(--field); }
+.ser-drop svg { width: 26px; height: 26px; fill: currentColor; }
+.ser-drop:hover, .ser-drop:focus-visible, .ser-drop.over { border-color: var(--accent); color: var(--accent); }
+.ser-uploads { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.ser-upload { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.ser-upload progress { width: 160px; }
+.ser-upload.ok { color: var(--ok); }
+.ser-upload.bad { color: var(--err); }
+.ser-file-bar { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; }
+.ser-icon svg { width: 18px; height: 18px; fill: currentColor; }
+.ser-icon.with-text { display: inline-flex; align-items: center; gap: 4px; width: auto; padding: 0 10px; }
+.ser-icon.danger { color: var(--err); }
+.ser-file-acts { white-space: nowrap; text-align: right; }
 .ser-drives select.ser-sel { width: 100%; min-width: 140px; max-width: 280px; }
 .ser-drives .de-btns { flex-wrap: nowrap; }
 .ser-axis-job { font-size: 12px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }

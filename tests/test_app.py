@@ -353,3 +353,28 @@ class DriveConnectBusTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MigrationTest(unittest.TestCase):
+    """0.10 rename drive-engineering -> drives: the old app data is copied once."""
+
+    def test_copies_once_and_keeps_existing(self):
+        import tempfile
+        from app.main import migrate_from_old_name
+        with tempfile.TemporaryDirectory() as tmp:
+            old, new = os.path.join(tmp, "drive-engineering"), os.path.join(tmp, "drives")
+            os.makedirs(os.path.join(old, "recordings"))
+            for name, text in (("parsets.json", "{}"), ("autotune.json", "old"), ("recordings/r1.json", "{}")):
+                with open(os.path.join(old, name), "w") as f:
+                    f.write(text)
+            os.makedirs(new)
+            with open(os.path.join(new, "autotune.json"), "w") as f:
+                f.write("new")                                      # already there: kept
+            migrate_from_old_name(new, lambda *a: None)
+            self.assertTrue(os.path.isfile(os.path.join(new, "parsets.json")))
+            self.assertTrue(os.path.isfile(os.path.join(new, "recordings", "r1.json")))
+            with open(os.path.join(new, "autotune.json")) as f:
+                self.assertEqual(f.read(), "new")
+            os.remove(os.path.join(new, "parsets.json"))
+            migrate_from_old_name(new, lambda *a: None)              # only once
+            self.assertFalse(os.path.exists(os.path.join(new, "parsets.json")))

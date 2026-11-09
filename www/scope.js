@@ -3,7 +3,7 @@
 // oscilloscope; the first axis (the lead) holds the trigger, the app triggers the others when the lead has triggered
 // (P-0-0136) and puts every trace on one time axis by the drives' trigger times (P-0-0035.0.1). The backend runs the
 // recording (app/scope.py: POST/GET/DELETE /scope, POST /scope/trigger, GET /scope/recording); this page sets it up,
-// in its own browser window (/drive-engineering/scope, own ctrlX sidebar entry, user 2026-11-08). The drives hold the setup: the page reads every
+// in its own browser window (/drives/scope, own ctrlX sidebar entry, user 2026-11-08). The drives hold the setup: the page reads every
 // axis's channels (P-0-0023/0024/0147/0148) when it opens and when its window gets the focus again, writes a changed
 // channel at once, and "Add to oscilloscope" (right-click a parameter in the main window, scAddFromDrive) writes the
 // signal into the axis's first free channel. Trigger and recording settings come from the lead's drive when the page opens.

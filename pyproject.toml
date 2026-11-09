@@ -3,8 +3,8 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "drive-engineering"
-version = "0.9.0"
+name = "drives"
+version = "0.10.0"
 description = "Drive engineering in the browser via the DRIVE Connect app"
 requires-python = ">=3.10"
 dependencies = [

@@ -157,7 +157,10 @@ class SetupTools:
         if st["setup"]:
             return {"result": "active", "diagnosis": st["diagnosis"]}
         if st["error"]:
-            raise ValueError(f"the axis has an error ({st['diagnosis'].get('number') or 'P-0-0115 bit 13'}): clear it first")
+            raise ValueError(f"the axis has an error ({st['diagnosis'].get('number') or 'P-0-0115 bit 13'} "
+                             f"{st['diagnosis'].get('text', '')}): clear it first")
+        if self.core.clear_load_command(drive, sub):       # a load DRIVE Connect left in error blocks C4700 (C6704)
+            st = self._status(token, drive, sub)
         if st["state"] not in ("bb", "Ab", "AF"):
             raise ValueError("the axis is not ready for operation (bb): setup mode needs it")
         self._write(token, drive, sub, ES_CTRL, CTRL_OFF)

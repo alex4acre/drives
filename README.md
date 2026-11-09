@@ -1,4 +1,4 @@
-# Drive Engineering
+# Drives
 
 Drive engineering in the browser via the DRIVE Connect app: a browser version of ctrlX DRIVE Engineering's
 layout (status bar, device tree, parameter editor) for ctrlX DRIVE / IndraDrive drives on the ctrlX CORE.
@@ -19,9 +19,9 @@ as text, the dataState of commands, the S-0-0424 bits (CM/PM/OM), the error a re
 
 A ctrlX CORE app (snap, core24, Python 3.12 in the snap), made from ctrlx-baseline (version in `.baseline`).
 
-- **Web UI / REST:** `https://<ctrlx>/drive-engineering` (sidebar entry "Drive Engineering"); REST under `/drive-engineering/api/v1`, protected by the ctrlX proxy (bearer token).
-- **Data Layer:** `drive-engineering/state` (JSON string). Drive data stays in DRIVE Connect's `devices/drives/...`.
-- **Configuration:** refresh rates (`status_ms`, `values_ms`) in `drive-engineering/config.json` in the app data of the active configuration (Settings → Manage app data); saved with ctrlX configurations and backups.
+- **Web UI / REST:** `https://<ctrlx>/drives` (sidebar entry "Drives"); REST under `/drives/api/v1`, protected by the ctrlX proxy (bearer token).
+- **Data Layer:** `drives/state` (JSON string). Drive data stays in DRIVE Connect's `devices/drives/...`.
+- **Configuration:** refresh rates (`status_ms`, `values_ms`) in `drives/config.json` in the app data of the active configuration (Settings → Manage app data); saved with ctrlX configurations and backups.
 
 ## Layout
 
@@ -36,13 +36,13 @@ A ctrlX CORE app (snap, core24, Python 3.12 in the snap), made from ctrlx-baseli
 | `app/web.py` | REST routes |
 | `app/framework/`, `www/framework/`, `tests/framework/` | **ctrlx-baseline framework: don't edit here** (change ctrlx-baseline, then `check.py --sync-framework`) |
 | `www/` | the UI (plain HTML/JS/CSS, no build step) |
-| `configs/package-assets/drive-engineering.package-manifest.json` | proxy mapping, sidebar menu, app data folder, configuration load/save hooks |
+| `configs/package-assets/drives.package-manifest.json` | proxy mapping, sidebar menu, app data folder, configuration load/save hooks |
 | `snap/snapcraft.yaml` | snap definition; `deps` part = third-party libraries only, so code-only rebuilds are fast |
 | `deb/` | the ctrlx-datalayer .deb whose `libcomm_datalayer.so` is bundled |
 
 ## Develop
 
-    DRIVE_ENGINEERING_FAKE=1 python3 -m app.main          # http://127.0.0.1:12796/drive-engineering/?token=dev
+    DRIVES_FAKE=1 python3 -m app.main          # http://127.0.0.1:12796/drives/?token=dev
     python3 -m unittest -q                       # unit tests against the fake (app + framework)
     python3 tests/ui/ui_check.py <folder>        # headless Firefox check (see the file for set-up)
     ctrlx-baseline/tools/dl_container.sh check . # real Data Layer library (Ubuntu 24.04 container)
@@ -54,4 +54,4 @@ A ctrlX CORE app (snap, core24, Python 3.12 in the snap), made from ctrlx-baseli
 
 Bump `version` in `snap/snapcraft.yaml` and `pyproject.toml` for every build you install.
 Install: ctrlX web UI → Settings → Apps → enable "Allow installation from unknown source" → Install from file.
-Logs: `sudo snap logs -f drive-engineering` over SSH (app output does not always reach the web Logbook).
+Logs: `sudo snap logs -f drives` over SSH (app output does not always reach the web Logbook).

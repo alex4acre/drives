@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Drive Engineering, stage 2: the pages that show a few chosen parameters instead of long lists
+// Drives, stage 2: the pages that show a few chosen parameters instead of long lists
 //   - Drives: one row per axis like DRIVE Connect's Drive Overview (type, axis, diagnosis, interface, state),
 //     a row expands to the type plate
 //   - the axis pages (Overview, Scaling, Limits, Master communication) are in pages.js and de.js

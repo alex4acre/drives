@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 
-"""Data Layer nodes of drive-engineering:
+"""Data Layer nodes of drives:
 
-  drive-engineering/state      the app state as JSON text (read-only)
+  drives/state      the app state as JSON text (read-only)
 
 The drive data itself stays in the DRIVE Connect app's nodes (devices/drives/...); this app doesn't copy it.
 """

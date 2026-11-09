@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Drive Engineering tools: Commissioning (the essential parameters in one page, or step by step), Parameter backup
+// Drives tools: Commissioning (the essential parameters in one page, or step by step), Parameter backup
 // (save / load parameter files through DRIVE Connect) and the drive Oscilloscope. Built from the controls in de.js.
 //
 // Commissioning: the parameters that are usually set by hand when an axis is put into operation (motor for

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// More Drive Engineering pages built from the controls in de.js: Diagnostics, Measuring systems, Drive control loops,
+// More Drives pages built from the controls in de.js: Diagnostics, Measuring systems, Drive control loops,
 // Power supply. Same layout as pages.js: groups as tables, native HTML status elements.
 // Bits and lists from the parameter reference R911425449 Ed. 02:
 //   S-0-0011 class 1 (errors): 0 overload, 1 amplifier overtemp., 2 motor shutdown temp., 4 control voltage, 5 encoder,

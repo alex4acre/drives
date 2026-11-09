@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 
-"""REST API of drive-engineering under /drive-engineering/api/v1, and the UI from www/ (routing, errors, bodies,
+"""REST API of drives under /drives/api/v1, and the UI from www/ (routing, errors, bodies,
 static files and the active configuration's load/save hooks: app/framework/web.py).
 
   GET  /state                                     app and Data Layer state
@@ -110,13 +110,13 @@ class RequestHandler(ApiHandler):
 
     # The page uploads / downloads parameter and firmware files over the ctrlX solutions WebDAV share (user: ctrlX
     # standard processes): /solutions/webdav/appdata/DRIVEConnect/<file>. With the simulated ctrlX (WEBDAV_DIR set by
-    # main) this server answers GET and PUT on that path itself; on a ctrlX the proxy sends it to the solutions service.
+    # main) this server answers GET, PUT and DELETE on that path itself; on a ctrlX the proxy sends it to the solutions service.
     WEBDAV = "/solutions/webdav/appdata/DRIVEConnect/"
     WEBDAV_DIR = None
 
     def dispatch(self, method: str):
         path = urlparse(self.path).path
-        if self.WEBDAV_DIR and path.startswith(self.WEBDAV) and method in ("GET", "PUT"):
+        if self.WEBDAV_DIR and path.startswith(self.WEBDAV) and method in ("GET", "PUT", "DELETE"):
             return self.fake_webdav(method, unquote(path[len(self.WEBDAV):]))
         return super().dispatch(method)
 
@@ -125,6 +125,11 @@ class RequestHandler(ApiHandler):
         if not name or "/" in name or name.startswith("."):
             return self.send_bytes(404, b"not found", "text/plain")
         p = os.path.join(self.WEBDAV_DIR, name)
+        if method == "DELETE":
+            if not os.path.isfile(p):
+                return self.send_bytes(404, b"not found", "text/plain")
+            os.remove(p)
+            return self.send_bytes(204, b"", "text/plain")
         if method == "PUT":
             data = self.read_body(200 * 1024 * 1024)
             os.makedirs(self.WEBDAV_DIR, exist_ok=True)

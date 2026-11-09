@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Serial commissioning (its own ctrlX menu entry /drive-engineering/serial, embedded; not in the Drive Engineering
+// Serial commissioning (its own ctrlX menu entry /drives/serial, embedded; not in the Drives
 // window): one job over many drives / axes through DRIVE Connect (app/serial.py), all at the same time (user
 // 2026-11-08). The drives table is where everything is chosen:
 //   - each axis row: a parameter file (a single file, or a set and then which axis of the set) -> Restore
 //   - each drive row: a firmware file (or "Apply to all") -> Download, restart automatically or with Restart drives
 //   - backup: option buttons pick a Back up button per axis row, or check axes and back them up as one set
-// Files window: upload / download .par, .fwa and .ibf over the ctrlX solutions WebDAV share
+// Files box (bottom): upload (drop area) / download / delete .par, .fwa and .ibf over the ctrlX solutions WebDAV share
 // (/solutions/webdav/appdata/DRIVEConnect/<file>, user: ctrlX standard processes); the app only lists the folder.
 // REST: GET /serial, /parsets, /parfiles, /firmware-files; POST /serial/{backup,restore,firmware,restart};
 // one axis: POST /axes/<d>/<s>/backup, GET .../parjob.
@@ -167,7 +167,13 @@ function serFirmwareItems() {
 
 // --- one axis's own backup (Back up button in its row) ---------------------------------------------------------
 
-function serAxisBackup(drv, ax, kind) {
+function serAxisBackup(drv, ax) {
+  const kindSel = el("select", "de-select ser-kind");
+  for (const [v, t] of [["backup", "Backup"], ["all", "All"]]) kindSel.appendChild(serOption(v, t));
+  kindSel.title = "What this axis's file holds: Backup = the drive's backup list (S-0-0192, recommended); All = every parameter (fails on some drives, XCS2: P-0-3908.10.3)";
+  kindSel.setAttribute("aria-label", `Backup type for ${drv.id} ${ax.name}`);
+  kindSel.dataset.axis = serKey(drv.id, ax.id);
+  const kind = () => kindSel.value;
   const b = el("button", "btn", "Back up");
   b.dataset.act = "Back up axis";
   b.dataset.axis = serKey(drv.id, ax.id);
@@ -184,13 +190,14 @@ function serAxisBackup(drv, ax, kind) {
     }
     serUpdate();
   };
-  return { b, out, update() {
+  return { b, out, kindSel, update() {
     const j = SER.axisJobs[k];
     const running = j && j.state === "running";
     b.disabled = serBusy() || running;
+    kindSel.disabled = b.disabled;
     b.title = serBusy() ? "A serial job is running" : running ? "Backup of this axis is running" : "Saves this axis to its own file in DRIVE Connect's folder";
     out.className = "ser-axis-job" + (j && j.state === "failed" ? " k-error" : "");
-    out.textContent = !j ? "" : running ? `${j.progress || 0} %` : j.state === "done" ? `✓ ${j.file}` : j.state === "failed" ? "failed" : "";
+    out.textContent = !j || running ? "" : j.state === "done" ? `✓ ${j.file}` : j.state === "failed" ? "failed" : "";
     out.title = j && j.error ? j.error : j && j.file ? j.file : "";
   } };
 }
@@ -207,12 +214,54 @@ async function serAxisPoll(drive, sub) {
   else serLoadLists().catch(() => {});
 }
 
+// --- progress in the row it belongs to (user 0.10) ------------------------------------------------------------
+// the serial job's item for a drive (firmware, restart: sub null) or an axis (backup, restore)
+function serJobItem(drive, sub) {
+  const j = SER.job;
+  if (!j || !j.items) return null;
+  const it = j.items.find((x) => x.drive === drive && (sub === null ? !x.sub : x.sub === sub));
+  return it ? { state: it.state, progress: it.progress || 0, text: it.error || it.warning || it.info || "", warn: !!it.warning, file: it.file || "",
+    what: { backup: "Backup", restore: "Restore", firmware: "Firmware", restart: "Restart" }[j.action] || j.action } : null;
+}
+
+// the axis's own backup (Back up button in its row)
+function serParjobItem(k) {
+  const j = SER.axisJobs[k];
+  return j && j.state && j.state !== "idle" ? { state: j.state, progress: j.state === "done" ? 100 : j.progress || 0,
+    text: j.error || j.warning || (j.state === "done" ? `${j.count || ""} parameters`.trim() : j.info || ""), warn: !!j.warning, file: j.file || "", what: "Backup" } : null;
+}
+
+function serProgressCell(get) {
+  const td = el("td", "ser-row-prog");
+  const bar = el("progress");
+  bar.max = 100;
+  const txt = el("span", "ser-row-prog-text");
+  const detail = el("div", "ser-row-prog-detail");
+  const line = el("div", "ser-row-prog-line");
+  line.append(bar, txt);
+  td.append(line, detail);
+  return { td, update() {
+    const it = get();
+    td.classList.toggle("idle", !it);
+    if (!it) { txt.textContent = ""; detail.textContent = ""; td.title = ""; return; }
+    bar.value = it.progress;
+    const label = { waiting: "waiting", running: `${it.progress} %`, done: "done", failed: "failed", skipped: "skipped", downloaded: "restart needed" }[it.state] || it.state;
+    txt.textContent = `${it.what}: ${label}`;
+    const cls = it.state === "failed" ? " k-error" : it.warn || it.state === "downloaded" ? " k-warning" : it.state === "done" ? " k-ok" : "";
+    txt.className = "ser-row-prog-text" + cls;
+    detail.textContent = [it.file, it.text].filter(Boolean).join(" – ");
+    detail.className = "ser-row-prog-detail" + (it.state === "failed" ? " k-error" : it.warn ? " k-warning" : "");
+    td.title = detail.textContent;
+  } };
+}
+
 // --- the drives table: selection, state, parameter file, firmware file, own backup -------------------------------
 
-function serDrivesBox(kindSel) {
+function serDrivesBox() {
   const t = el("table", "de-conn ser-drives");
   const head = el("tr");
-  const HEAD = [["", "Check axes for Back up as a set and for Apply to selected"], ["Drive / axis", ""], ["EtherCAT", "EtherCAT address"],
+  const HEAD = [["", "Check axes for Back up as a set and for Apply to selected"], ["Drive / axis", ""],
+    ["Progress", "What runs on this drive or axis (backup, restore, firmware, restart): state, file and result"], ["EtherCAT", "EtherCAT address"],
     ["Hardware", ""], ["Firmware", "Firmware now"], ["Mode", "Drive mode (S-0-0424)"], ["State", "Axis state and diagnosis"],
     ["Parameter file", "File or set to restore into this axis"], ["Axis in file", "For a set: which axis's file of the set"],
     ["Firmware file", "Firmware to download into this drive"], ["Back up", "This axis on its own, to its own file"]];
@@ -237,9 +286,11 @@ function serDrivesBox(kindSel) {
     fwSel.onchange = () => { if (fwSel.value) SER.fwmap[drv.id] = fwSel.value; else delete SER.fwmap[drv.id]; serUpdate(); };
     const fwTd = el("td");
     fwTd.appendChild(fwSel);
-    dr.append(td0, el("td", "", serDriveName(drv.id)), el("td", "", ecOf(drv) ? String(ecOf(drv)) : "–"),
+    const dProg = serProgressCell(() => serJobItem(drv.id, null));
+    dr.append(td0, el("td", "", serDriveName(drv.id)), dProg.td, el("td", "", ecOf(drv) ? String(ecOf(drv)) : "–"),
       el("td", "", (axes[0] && axes[0].hardware) || "–"), el("td", "", (axes[0] && axes[0].firmware) || "–"), el("td"), el("td"),
       el("td"), el("td"), fwTd, el("td", "ser-col-backup"));
+    checks.push(dProg);
     dr.dataset.drive = drv.id;
     tb.appendChild(dr);
     checks.push({ update() {
@@ -263,7 +314,7 @@ function serDrivesBox(kindSel) {
       c.setAttribute("aria-label", `Select ${drv.id} ${ax.name}`);
       c.title = "Include this axis";
       c.onchange = () => { c.checked ? SER.pick.add(k) : SER.pick.delete(k); serUpdate(); };
-      const td = el("td");
+      const td = el("td", "ser-axis-check");                      // indented like the axis name (user)
       td.appendChild(c);
       const mode = el("td"), state = el("td");
       const src = serSelect("Parameter file or set to restore into this axis; empty = not restored", `Parameter file for ${drv.id} ${ax.name}`);
@@ -275,15 +326,16 @@ function serDrivesBox(kindSel) {
       const srcTd = el("td"), entryTd = el("td");
       srcTd.appendChild(src);
       entryTd.appendChild(entry);
-      const own = serAxisBackup(drv, ax, () => kindSel.value);
+      const own = serAxisBackup(drv, ax);
       const bTd = el("td", "ser-col-backup");
-      const bWrap = el("div", "de-btns");
-      bWrap.append(own.b, own.out);
+      const bWrap = el("div", "ser-row-backup");
+      bWrap.append(own.kindSel, own.b, own.out);
       bTd.appendChild(bWrap);
-      r.append(td, el("td", "ser-axis", ax.name), el("td", "", ax.ethercat || "–"), el("td", "", ax.hardware || "–"), el("td", "", ax.firmware || "–"),
+      const aProg = serProgressCell(() => serJobItem(drv.id, ax.id) || serParjobItem(k));
+      r.append(td, el("td", "ser-axis", ax.name), aProg.td, el("td", "", ax.ethercat || "–"), el("td", "", ax.hardware || "–"), el("td", "", ax.firmware || "–"),
         mode, state, srcTd, entryTd, el("td"), bTd);
       tb.appendChild(r);
-      checks.push(own, { update() {
+      checks.push(own, aProg, { update() {
         c.checked = SER.pick.has(k);
         c.disabled = serBusy();
         const st = S.status[key(drv.id, ax.id)] || {};
@@ -326,7 +378,11 @@ function serDrivesBox(kindSel) {
 
 // --- backup ------------------------------------------------------------------------------------------------------
 
-function serBackupBox(kind) {
+function serBackupBox() {
+  const kind = el("select", "de-select");
+  for (const [v, t] of [["backup", "Backup parameters (recommended)"], ["all", "All parameters"]]) kind.appendChild(serOption(v, t));
+  kind.title = "Backup = the drive's backup list (S-0-0192); All fails on some drives (XCS2: P-0-3908.10.3)";
+  kind.setAttribute("aria-label", "Backup content");
   const mode = el("div", "de-radios");
   for (const [v, t, h] of [["axis", "Each axis on its own (Back up in its row)", "One file per axis, made when you press its row's Back up"],
     ["set", "Checked axes as one set", "Every checked axis at once, saved together as a set (pick the axis from it when restoring)"]]) {
@@ -347,9 +403,9 @@ function serBackupBox(kind) {
   name.title = "Name of the set; each axis's file is <set>_<drive>_<axis>.par in DRIVE Connect's folder";
   const go = serButton("Back up", "Back up set", () => ["POST", "/serial/backup", { axes: serAxes(), name: name.value.trim(), kind: kind.value }],
     "Saves every checked axis at the same time, each to its own file, as one set", () => serAxes().length > 0, "Check axes first", "btn primary");
-  const rows = { name: serRow("Set name", name), go: serRow("Back up", btnRow(go), "One file per checked axis") };
-  SER_CONTROLS.push(go, { update() { rows.name.hidden = rows.go.hidden = SER.backupMode !== "set"; } });
-  return serBox("Back up", serTable([serRow("How", mode), serRow("Content", kind), rows.name, rows.go]));
+  const rows = { kind: serRow("Content", kind), name: serRow("Set name", name), go: serRow("Back up", btnRow(go), "One file per checked axis") };
+  SER_CONTROLS.push(go, { update() { rows.kind.hidden = rows.name.hidden = rows.go.hidden = SER.backupMode !== "set"; } });
+  return serBox("Back up", serTable([serRow("How", mode), rows.kind, rows.name, rows.go]));
 }
 
 // --- restore -----------------------------------------------------------------------------------------------------
@@ -366,10 +422,6 @@ function serRestoreBox() {
   }, "Gives every checked axis this file or set (for a set each axis gets its own drive's file)", () => serAxes().length > 0, "Check axes first");
   const clear = serButton("Clear", "Clear parameter files", () => { SER.map = {}; serUpdate(); return null; }, "No parameter file for any axis",
     () => serRestoreItems().length > 0, "No axis has a parameter file");
-  const files = el("button", "btn", "Files");
-  files.dataset.act = "Parameter files window";
-  files.title = "Upload or download parameter files (DRIVE Connect's folder, over ctrlX WebDAV)";
-  files.onclick = () => serFilesWindow("par");
   const go = serButton("Restore", "Restore parameters", () => {
     const items = serRestoreItems();
     if (!window.confirm(`Restore ${items.length} axes at the same time?\n\n${items.map((a) => `${a.label} ← ${a.file}`).join("\n")}\n\n`
@@ -378,7 +430,7 @@ function serRestoreBox() {
   }, "Loads every axis's parameter file, all at once", () => serRestoreItems().length > 0, "Choose a parameter file in an axis row first", "btn primary");
   const count = el("output", "de-out");
   SER_CONTROLS.push(apply, clear, go, { update() { serSrcOptions(src); const n = serRestoreItems().length; count.textContent = n ? `${n} axes` : "No axis has a parameter file"; } });
-  return serBox("Restore parameters", serTable([serRow("File for checked", src), serRow("", btnRow(apply, clear, files)), serRow("Into", psel),
+  return serBox("Restore parameters", serTable([serRow("File for checked", src), serRow("", btnRow(apply, clear)), serRow("Into", psel),
     serRow("Axes", count), serRow("Restore", btnRow(go), "Axes stay in CM afterwards")]));
 }
 
@@ -391,10 +443,6 @@ function serFirmwareBox() {
     serUpdate();
     return null;
   }, "Gives every drive this firmware file", () => S.drives.length > 0, "No drives");
-  const files = el("button", "btn", "Files");
-  files.dataset.act = "Firmware files window";
-  files.title = "Upload or download firmware files (DRIVE Connect's folder, over ctrlX WebDAV)";
-  files.onclick = () => serFilesWindow("fw");
   const restart = el("div", "de-radios");
   SER.restart = SER.restart || "auto";
   for (const [v, t, h] of [["auto", "Automatically when all are downloaded", "Every drive restarts (C6400) once all downloads are done"],
@@ -432,7 +480,7 @@ function serFirmwareBox() {
     const items = serFirmwareItems();
     order.textContent = items.length ? items.map((it) => { const d = S.drives.find((x) => x.id === it.drive); return `${(d && d.deviceType) || it.drive}${d && ecOf(d) ? " @" + ecOf(d) : ""}`; }).join(" → ") : "–";
   } });
-  return serBox("Firmware", serTable([serRow("File for all", sel), serRow("", btnRow(apply, files)), serRow("Restart", restart),
+  return serBox("Firmware", serTable([serRow("File for all", sel), serRow("", btnRow(apply)), serRow("Restart", restart),
     serRow("Restart order", order, "Last drive on the EtherCAT line first: a drive restarting in the middle cuts off the drives behind it"),
     serRow("Download", btnRow(go, reboot))]));
 }
@@ -445,119 +493,182 @@ const SER_KINDS = {
 };
 const SER_NAME = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,120}$/;
 
-function serFilesWindow(kind) {
-  let dlg = $("ser-files");
-  if (!dlg) {
-    dlg = el("dialog", "ser-dialog");
-    dlg.id = "ser-files";
-    dlg.setAttribute("aria-label", "Files in DRIVE Connect's folder");
-    document.body.appendChild(dlg);
-  }
-  SER.filesKind = kind;
-  serFilesFill(dlg);
-  if (!dlg.open) dlg.showModal();
+// a small icon button (user 0.10: simple icons on the files)
+const SER_ICONS = {
+  download: "M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z",
+  delete: "M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z",
+  upload: "M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z",
+  refresh: "M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z",
+};
+function serIcon(name, title, cls) {
+  const b = el("button", "icon-btn ser-icon" + (cls ? " " + cls : ""));
+  b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${SER_ICONS[name]}"/></svg>`;
+  b.title = title;
+  b.setAttribute("aria-label", title);
+  return b;
 }
 
-function serFilesFill(dlg) {
-  const kind = SER.filesKind;
-  const K = SER_KINDS[kind];
-  const head = el("div", "ser-dlg-head");
-  const tabs = el("div", "tabs");
+// the Files box at the bottom of the page (user 0.10): tabs, a drop area, the list with icons
+function serFilesBox() {
+  SER.filesKind = SER.filesKind || "par";
+  SER.filePick = SER.filePick || new Set();
+  const box = serBox("Files");
+  box.id = "ser-files";
+  const tabs = el("div", "tabs ser-file-tabs");
   for (const [k, v] of Object.entries(SER_KINDS)) {
-    const b = el("button", "tab" + (k === kind ? " on" : ""), v.title);
+    const b = el("button", "tab", v.title);
     b.dataset.kind = k;
-    b.onclick = () => { SER.filesKind = k; serFilesFill(dlg); };
+    b.onclick = () => { SER.filesKind = k; SER.filePick.clear(); serUpdate(); };
     tabs.appendChild(b);
   }
-  const close = el("button", "icon-btn", "✕");
-  close.title = "Close";
-  close.setAttribute("aria-label", "Close");
-  close.onclick = () => dlg.close();
-  head.append(el("h3", "", "Files in DRIVE Connect's folder"), tabs, close);
-
-  const file = el("input");
-  file.type = "file";
-  file.accept = K.accept;
-  file.className = "ser-file";
-  file.title = `Choose a ${K.accept} file on this computer`;
-  const up = el("button", "btn primary", "Upload");
-  up.dataset.act = "Upload file";
-  up.title = "Copies the file into DRIVE Connect's folder of the active configuration (ctrlX WebDAV)";
-  const prog = el("progress");
-  prog.max = 100;
-  prog.value = 0;
-  prog.hidden = true;
-  const msg = el("output", "de-out");
-  msg.id = "ser-up-msg";
-  up.onclick = () => serUpload(file, K, prog, msg, up, dlg);
-
+  const input = el("input");
+  input.type = "file";
+  input.multiple = true;
+  input.hidden = true;
+  const drop = el("div", "ser-drop");
+  drop.tabIndex = 0;
+  drop.setAttribute("role", "button");
+  drop.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${SER_ICONS.upload}"/></svg><span></span>`;
+  drop.title = "Drop files here or click to choose them; they go into DRIVE Connect's folder of the active configuration (ctrlX WebDAV)";
+  drop.onclick = () => input.click();
+  drop.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } };
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = () => drop.classList.remove("over");
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); serUploadAll([...e.dataTransfer.files]); };
+  input.onchange = () => { serUploadAll([...input.files]); input.value = ""; };
+  const uploads = el("div", "ser-uploads");
+  uploads.id = "ser-uploads";
+  const bar = el("div", "ser-file-bar");
+  const dlAll = serIcon("download", "Download the checked files", "with-text");
+  dlAll.append(" Download checked");
+  dlAll.dataset.act = "Download checked files";
+  dlAll.onclick = async () => { for (const n of [...SER.filePick]) await serDownload(n, dlAll); };
+  const delAll = serIcon("delete", "Delete the checked files from DRIVE Connect's folder", "with-text danger");
+  delAll.append(" Delete checked");
+  delAll.dataset.act = "Delete checked files";
+  delAll.onclick = () => serDelete([...SER.filePick]);
+  const reload = serIcon("refresh", "Read the folder again");
+  reload.onclick = () => serLoadLists().catch((e) => banner("Files: " + e.message));
+  bar.append(dlAll, delAll, reload);
   const t = el("table", "de-conn ser-filelist");
-  const hr = el("tr");
-  const cols = kind === "par" ? ["File", "Axis / motor", "Parameters", "Saved", ""] : ["File", "Size", "Saved", ""];
-  for (const h of cols) hr.appendChild(el("th", "", h));
-  const thead = el("thead");
-  thead.appendChild(hr);
-  const tb = el("tbody");
-  const list = kind === "par" ? SER.files : SER.fw;
-  for (const f of list) {
-    const r = el("tr");
-    const dl = el("button", "btn", "Download");
-    dl.dataset.act = "Download file";
-    dl.dataset.file = f.name;
-    dl.title = "Saves " + f.name + " on this computer";
-    dl.onclick = () => serDownload(f.name, dl);
-    const dTd = el("td");
-    dTd.appendChild(btnRow(dl));
-    const saved = f.created ? new Date(f.created).toLocaleString() : fmtTime(f.modified);
-    if (kind === "par") {
-      const who = f.drive ? `${serDriveName(f.drive)} ${f.sub || ""}` : "";
-      r.append(el("td", "mono", f.name), el("td", "", [who, f.motor].filter(Boolean).join(" · ") || "–"), el("td", "", f.count ? String(f.count) : "–"), el("td", "", saved), dTd);
-    } else {
-      r.append(el("td", "mono", f.name), el("td", "", `${(f.size / 1048576).toFixed(1)} MB`), el("td", "", saved), dTd);
-    }
-    tb.appendChild(r);
-  }
-  if (!list.length) { const r = el("tr"); const td = el("td", "hint", "No files yet"); td.colSpan = cols.length; r.appendChild(td); tb.appendChild(r); }
+  const thead = el("thead"), tb = el("tbody");
   t.append(thead, tb);
   const wrap = el("div", "ser-dlg-list");
   wrap.appendChild(t);
-  dlg.replaceChildren(head, serTable([serRow("Upload", btnRow(file, up)), serRow("", prog), serRow("", msg)]), wrap);
+  box.append(tabs, drop, input, uploads, bar, wrap);
+  SER_CONTROLS.push({ update() {
+    const kind = SER.filesKind, K = SER_KINDS[kind];
+    for (const b of tabs.children) b.classList.toggle("on", b.dataset.kind === kind);
+    input.accept = K.accept;
+    drop.querySelector("span").textContent = `Drop ${K.accept.replace(/,/g, " / ")} files here, or click to choose`;
+    const list = kind === "par" ? SER.files : SER.fw;
+    for (const n of [...SER.filePick]) if (!list.some((f) => f.name === n)) SER.filePick.delete(n);
+    dlAll.disabled = !SER.filePick.size;
+    delAll.disabled = !SER.filePick.size || serBusy();
+    const cols = kind === "par" ? ["", "File", "Axis / motor", "Parameters", "Saved", ""] : ["", "File", "Size", "Saved", ""];
+    const hr = el("tr");
+    const all = el("input");
+    all.type = "checkbox";
+    all.title = "Check every file";
+    all.setAttribute("aria-label", "Check every file");
+    all.checked = !!list.length && list.every((f) => SER.filePick.has(f.name));
+    all.onchange = () => { for (const f of list) all.checked ? SER.filePick.add(f.name) : SER.filePick.delete(f.name); serUpdate(); };
+    cols.forEach((h, i) => { const th = el("th", "", h); if (i === 0) { th.textContent = ""; th.appendChild(all); } hr.appendChild(th); });
+    thead.replaceChildren(hr);
+    tb.replaceChildren();
+    for (const f of list) {
+      const r = el("tr");
+      r.dataset.file = f.name;
+      const c = el("input");
+      c.type = "checkbox";
+      c.checked = SER.filePick.has(f.name);
+      c.setAttribute("aria-label", "Check " + f.name);
+      c.onchange = () => { c.checked ? SER.filePick.add(f.name) : SER.filePick.delete(f.name); serUpdate(); };
+      const cTd = el("td");
+      cTd.appendChild(c);
+      const dl = serIcon("download", "Download " + f.name);
+      dl.dataset.act = "Download file";
+      dl.dataset.file = f.name;
+      dl.onclick = () => serDownload(f.name, dl);
+      const del = serIcon("delete", "Delete " + f.name + " from DRIVE Connect's folder", "danger");
+      del.dataset.act = "Delete file";
+      del.dataset.file = f.name;
+      del.disabled = serBusy();
+      del.onclick = () => serDelete([f.name]);
+      const aTd = el("td", "ser-file-acts");
+      aTd.append(dl, del);
+      const saved = f.created ? new Date(f.created).toLocaleString() : fmtTime(f.modified);
+      if (kind === "par") {
+        const who = f.drive ? `${serDriveName(f.drive)} ${f.sub || ""}` : "";
+        r.append(cTd, el("td", "mono", f.name), el("td", "", [who, f.motor].filter(Boolean).join(" · ") || "–"), el("td", "", f.count ? String(f.count) : "–"), el("td", "", saved), aTd);
+      } else {
+        r.append(cTd, el("td", "mono", f.name), el("td", "", `${(f.size / 1048576).toFixed(1)} MB`), el("td", "", saved), aTd);
+      }
+      tb.appendChild(r);
+    }
+    if (!list.length) { const r = el("tr"); const td = el("td", "hint", "No files yet"); td.colSpan = cols.length; r.appendChild(td); tb.appendChild(r); }
+  } });
+  return box;
 }
 
-function serUpload(input, K, prog, msg, btn, dlg) {
-  const f = input.files && input.files[0];
-  if (!f) { msg.textContent = "Choose a file first"; msg.className = "de-out bad"; return; }
+async function serUploadAll(files) {
+  for (const f of files) {
+    const K = Object.values(SER_KINDS).find((k) => k.re.test(f.name));
+    if (!K) { banner(`${f.name}: only .par, .fwa and .ibf files`); continue; }
+    await new Promise((done) => serUpload(f, K, done));
+  }
+}
+
+async function serDelete(names) {
+  if (!names.length) return;
+  if (!window.confirm(`Delete ${names.length === 1 ? names[0] : names.length + " files"} from DRIVE Connect's folder?\n\n${names.join("\n")}\n\nThis can't be undone.`)) return;
+  for (const n of names) {
+    try {
+      const r = await fetch(WEBDAV + encodeURIComponent(n), { method: "DELETE", headers: { Authorization: "Bearer " + TOKEN } });
+      if (!r.ok && r.status !== 404) throw new Error(`${r.status} ${r.statusText}`);
+      SER.filePick.delete(n);
+    } catch (e) {
+      banner(`Delete ${n}: ${e.message}`);
+      break;
+    }
+  }
+  try { await serLoadLists(); } catch (e) { /* the list shows the old state */ }
+}
+
+function serUpload(f, K, done) {
   let name = f.name;
-  if (!K.re.test(name)) { msg.textContent = `Only ${K.accept} files`; msg.className = "de-out bad"; return; }
   const taken = (n) => [...SER.files, ...SER.fw].some((x) => x.name.toLowerCase() === n.toLowerCase());
   while (taken(name)) {                                  // WebDAV would overwrite: ask for another name
     const ext = name.slice(name.lastIndexOf("."));
     const other = window.prompt(`${name} is in DRIVE Connect's folder already. Upload under another name:`, name.slice(0, -ext.length) + "-2" + ext);
-    if (!other) return;
+    if (!other) { done(); return; }
     name = other.trim();
     if (!K.re.test(name)) name += f.name.slice(f.name.lastIndexOf("."));
   }
-  if (!SER_NAME.test(name) || name.includes("..")) { msg.textContent = "Name: letters, digits, '.', '_', '-' and spaces"; msg.className = "de-out bad"; return; }
+  if (!SER_NAME.test(name) || name.includes("..")) { banner(`${name}: letters, digits, '.', '_', '-' and spaces only`); done(); return; }
+  const row = el("div", "ser-upload");
+  const prog = el("progress");
+  prog.max = 100;
+  prog.value = 0;
+  const msg = el("span", "", `${name}: uploading …`);
+  row.append(prog, msg);
+  $("ser-uploads").appendChild(row);
   const x = new XMLHttpRequest();
   x.open("PUT", WEBDAV + encodeURIComponent(name));
   x.setRequestHeader("Authorization", "Bearer " + TOKEN);
   x.upload.onprogress = (e) => { if (e.lengthComputable) prog.value = Math.round(100 * e.loaded / e.total); };
-  prog.hidden = false;
-  prog.value = 0;
-  btn.disabled = true;
-  msg.textContent = `Uploading ${name} …`;
-  msg.className = "de-out warn";
   x.onloadend = async () => {
-    btn.disabled = false;
     if (x.status >= 200 && x.status < 300) {
-      msg.textContent = `${name} uploaded`;
-      msg.className = "de-out good";
+      prog.value = 100;
+      msg.textContent = `${name}: uploaded`;
+      row.classList.add("ok");
+      setTimeout(() => row.remove(), 8000);
       try { await serLoadLists(); } catch (e) { /* the list shows the old state */ }
-      if (dlg.open) { serFilesFill(dlg); $("ser-up-msg").textContent = `${name} uploaded`; $("ser-up-msg").className = "de-out good"; }
     } else {
-      msg.textContent = `Upload failed: ${x.status ? x.status + " " + x.statusText : "no connection"}${x.status === 401 || x.status === 403 ? " (your ctrlX user may not change the configuration)" : ""}`;
-      msg.className = "de-out bad";
+      msg.textContent = `${name}: upload failed – ${x.status ? x.status + " " + x.statusText : "no connection"}${x.status === 401 || x.status === 403 ? " (your ctrlX user may not change the configuration)" : ""}`;
+      row.classList.add("bad");
     }
+    done();
   };
   x.send(f);
 }
@@ -666,11 +777,7 @@ async function openSerial() {
   SER_CONTROLS.length = 0;
   const body = $("page-body");
   body.replaceChildren();
-  const kind = el("select", "de-select");
-  for (const [v, t] of [["backup", "Backup parameters (recommended)"], ["all", "All parameters"]]) kind.appendChild(serOption(v, t));
-  kind.title = "Backup = the drive's backup list (S-0-0192); All fails on some drives (XCS2: P-0-3908.10.3)";
-  kind.setAttribute("aria-label", "Backup content");
-  body.appendChild(deGrid(serDrivesBox(kind), serBackupBox(kind), serRestoreBox(), serFirmwareBox(), serProgressBox()));
+  body.appendChild(deGrid(serDrivesBox(), serBackupBox(), serRestoreBox(), serFirmwareBox(), serProgressBox(), serFilesBox()));
   serUpdate();
   serStatuses();
   try { await serLoadLists(); } catch (e) { banner("Serial commissioning: " + e.message); }

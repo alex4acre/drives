@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Drive Engineering pages built from the controls in de.js: Overview, Limits, Master communication (more in
+// Drives pages built from the controls in de.js: Overview, Limits, Master communication (more in
 // pages-drive.js).
 // Grouped like ctrlX DRIVE Engineering's dialogs (functions manual R911425358: Overview Fig. 125, Motion limit values
 // Fig. 76, Current limitation Fig. 258, EtherCAT §8.6), drawn as tables with native HTML status elements.
@@ -59,6 +59,7 @@ function openDriveOverview(driveId) {
   S.sel = { drive: drv.id, sub: ax0.id, label };
   S.drivePage = drv.id;
   $("statusbar").hidden = true;              // no axis chosen: the Axes table shows each axis's state
+  axisBar();
   document.querySelectorAll(".tree .node[data-axis]").forEach((n) => n.classList.remove("sel"));
   const body = dePage("drive", "Drive", "What the device has once. Each axis has its own overview: click it in the tree or in the Axes table.");
   const dRow = document.querySelector(`[data-drive="${CSS.escape(drv.id)}"]`);

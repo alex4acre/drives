@@ -124,6 +124,13 @@ class SetupTest(unittest.TestCase):
             time.sleep(0.1)
         self.fail("autotune did not finish")
 
+    def test_setup_start_clears_a_stuck_load_command(self):
+        ax = self.bus.drives["XMD-7260207098639"]["axes"]["subdevice-0"]
+        ax.params["P-0-1567.0.0"]["data"] = "0b0000.0000.0000.0011"      # left by DRIVE Connect after a C6704 load
+        r = self.tools.start("", "XMD-7260207098639", "subdevice-0")
+        self.assertEqual(r["result"], "active", r)
+        self.assertEqual(ax.params["P-0-1567.0.0"]["data"], "0b0000.0000.0000.0000")
+
     def test_autotune_checks_inputs(self):
         self.tools.start("", *XCS)
         with self.assertRaisesRegex(ValueError, "P-0-0171"):        # 0 on the XCS2 at .22

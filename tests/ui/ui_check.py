@@ -3,7 +3,7 @@
 
 """End-to-end UI check in headless Firefox (tests/framework/uidriver.py), against the simulated ctrlX with DRIVE Connect.
 
-    DRIVE_ENGINEERING_FAKE=1 DRIVE_ENGINEERING_DATA=<a folder that doesn't exist yet> python3 -m app.main   # a FRESH backend each run
+    DRIVES_FAKE=1 DRIVES_DATA=<a folder that doesn't exist yet> python3 -m app.main   # a FRESH backend each run
     /snap/bin/firefox.geckodriver --port 4444
     python3 tests/ui/ui_check.py <screenshot folder>    # with the Firefox snap: a folder under ~/snap/firefox/common
 
@@ -266,6 +266,7 @@ try:
     # mode buttons: the XCS axis is enabled (AF), so CM/PM are off; XMD axis 1 (bb, PM) switches to OM and back
     b.check(b.until("$('st-om').classList.contains('on') && $('st-om').disabled && $('st-cm').disabled && $('st-pm').disabled"),
             "AF: mode buttons locked")
+    b.check(b.js("return $('st-reboot').disabled"), "AF: Reboot locked")
     b.js(f"{axis(XMD1)}.click()")
     b.check(b.until("$('st-pm').classList.contains('on') && !$('st-om').disabled && !$('st-cm').disabled"), "bb in PM: OM/CM clickable")
     b.js("$('st-om').click()")
@@ -465,6 +466,14 @@ try:
     b.check(b.until("!$('watch').classList.contains('open') && $('watch').getBoundingClientRect().width < 50"), "watchlist folds to a strip")
     b.click("#watch-toggle")
     b.check(b.until("$('watch').classList.contains('open')"), "and opens again")
+    w0 = b.js("return $('watch').getBoundingClientRect().width")
+    b.js("const h = $('watch-resize'), x = h.getBoundingClientRect().left + 3, y = h.getBoundingClientRect().top + 40;"
+         "h.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, clientX: x, clientY: y, pointerId: 1}));"
+         "document.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, clientX: x - 120, clientY: y, pointerId: 1}));"
+         "document.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, clientX: x - 120, clientY: y, pointerId: 1}))")
+    b.check(b.until(f"Math.abs($('watch').getBoundingClientRect().width - {w0} - 120) < 8"), "watchlist widens by dragging its edge")
+    b.check(b.js("return +localStorage.getItem('de-watch-width') > 0"), "watchlist width remembered")
+    b.js("localStorage.removeItem('de-watch-width'); $('watch').style.removeProperty('--watch-w')")
     b.set_value("#search", "")
     b.js("$('search').dispatchEvent(new Event('input'))")
     def scope_window():
@@ -601,10 +610,14 @@ try:
 
     # search: actual values move with Live values on
     b.js("$('auto').checked = true")
+    b.js("$('search').focus()")
     b.set_value("#search", "S-0-0051")
     ROW = "[...document.querySelectorAll('#params-body tr')].find(r => r.querySelector('td.idn')?.textContent === 'S-0-0051.0.0')"
     b.check(b.until(f"$('view-title').textContent.startsWith('Search') && {ROW}"),
             "search by IDN")
+    b.check(b.js("return document.activeElement === $('search')"), "the cursor stays in the search box while the list updates")
+    b.check(b.js("const r = [...document.querySelectorAll('#params-body td.idn')]; return r.length && r[0].textContent === 'S-0-0051.0.0'"),
+            "search: the IDN itself comes first")
     first = b.js(f"return {ROW}.querySelector('td.val').textContent")
     time.sleep(2.5)
     b.check(b.js(f"return {ROW}.querySelector('td.val').textContent") != first, "live value changes")
@@ -651,6 +664,24 @@ try:
     b.check(b.until("$('banner').classList.contains('ok') && $('banner').textContent.includes('Clear error done')"),
             "Clear error done")
     b.check(b.until("$('st-diag').classList.contains('k-status')"), "diagnosis back to a status message")
+
+    # 0.10: the axis name (S-0-1302.0.3) is shown and edited in the status bar
+    b.click("#st-axis")
+    b.check(b.until("!$('st-name-edit').hidden && document.activeElement === $('st-name-edit')"), "click the axis name: a text box")
+    b.set_value("#st-name-edit", "Swivel axis")
+    b.js("$('st-name-edit').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))")
+    b.check(b.until("$('st-axis').textContent.endsWith('Swivel axis') && $('st-name-edit').hidden", 10), "Enter writes the name, status bar shows it")
+    b.check(b.until(f"{axis(XMD2)}.textContent.includes('Swivel axis')"), "the tree shows the new name")
+    b.click("#st-axis")
+    b.set_value("#st-name-edit", "")
+    b.js("$('st-name-edit').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))")
+    b.check(b.until("$('st-axis').textContent.endsWith('Axis 2')", 10), "empty name: back to Axis 2")
+    # 0.10: Reboot (C6400) restarts the drive and waits until it answers again
+    b.check(b.until("!$('st-reboot').disabled"), "Reboot possible (drive enable off)")
+    b.js("window.confirm = (m) => { window.__conf = m; return true; }")
+    b.click("#st-reboot")
+    b.check(b.js("return window.__conf.includes('C6400') && window.__conf.includes('Axis 1') && window.__conf.includes('Axis 2')"), "reboot asks first, names the drive's axes")
+    b.check(b.until("$('banner').textContent.startsWith('Reboot done')", 40), "reboot done, the drive answers again")
 
     # All parameters + Read all
     b.js("[...document.querySelectorAll('.tree .label')].filter(e => e.textContent === 'All parameters').pop().click()")
@@ -794,13 +825,17 @@ try:
     b.check(b.until(f"{out_of('Configuration integrity', 'Configuration changed at')} === '200.0'"), "configuration change in operating hours")
     b.shot("8b-safety-smo")
 
-    # 0.9.0: the axis status bar is a card at the top of the axis page, not a band across the window
-    b.check(b.js("const sb = $('statusbar'); return !!sb.closest('#page-view') && sb.previousElementSibling.classList.contains('toolbar')"
-                 " && getComputedStyle(sb).display !== 'none'"), "status bar is a card inside the axis page")
+    # 0.10: search and status in one band above the page AND the watchlist; search not inside the status bar
+    b.check(b.js("const ab = $('axisbar'), sb = $('statusbar'), w = $('watch'); return !ab.hidden && ab.contains(sb) && ab.contains($('search'))"
+                 " && !sb.contains($('search')) && ab.parentElement.classList.contains('main')"
+                 " && w.getBoundingClientRect().top >= ab.getBoundingClientRect().bottom - 1"
+                 " && sb.getBoundingClientRect().bottom <= $('search').closest('label').getBoundingClientRect().top"
+                 " && Math.abs(sb.getBoundingClientRect().width - ab.getBoundingClientRect().width + 32) < 4"),
+            "status bar on top (full width), search under it, both above the page and the watchlist")
 
     # 0.9.0 Serial commissioning: per-axis or set backup, restore by mapping (parallel), firmware in parallel + restart
     b.check(b.js("return !document.querySelector('.node[data-page=\"serial\"]') && !document.body.textContent.includes('Serial commissioning')"),
-            "serial commissioning is not reachable from the Drive Engineering window")
+            "serial commissioning is not reachable from the Drives window")
     b.open(URL + "serial?token=dev")                     # its own ctrlX menu entry (embedded)
     b.check(b.until("$('page-title').textContent === 'Serial commissioning' && document.querySelectorAll('.ser-drives input[data-axis]').length === 3"),
             "serial commissioning page at /serial lists 3 axes")
@@ -811,8 +846,13 @@ try:
     b.check(b.js("return document.querySelectorAll('.ser-drives button[data-act=\"Back up axis\"]').length === 3"
                  " && getComputedStyle(document.querySelector('.ser-col-backup')).display !== 'none'"), "per-axis backup: a Back up button in each axis row")
     b.js(f"document.querySelector('button[data-act=\"Back up axis\"][data-axis=\"{XCSAX}\"]').click()")
+    b.check(b.js(f"return document.querySelector('select.ser-kind[data-axis=\"{XCSAX}\"]').value === 'backup'"), "each row has its own backup type")
     b.check(b.until(f"document.querySelector('tr[data-axis=\"{XCSAX}\"] .ser-axis-job').textContent.startsWith('✓ XCS2_')", 20),
             "per-axis backup saved the XCS axis to its own file")
+    b.check(b.until(f"document.querySelector('tr[data-axis=\"{XCSAX}\"] .ser-row-prog-text').textContent === 'Backup: done'"), "progress shown in the axis row")
+    b.check(b.js(f"const c = document.querySelector('tr[data-axis=\"{XCSAX}\"] td.ser-axis-check'), d = document.querySelector('tr.ser-drive td');"
+                 " return c.querySelector('input').getBoundingClientRect().left - d.querySelector('input').getBoundingClientRect().left >= 16"),
+            "axis check boxes indented like the axis names")
     b.js("document.querySelector('input[name=\"ser-backup\"][value=\"set\"]').click()")
     b.check(b.until("getComputedStyle(document.querySelector('.ser-col-backup')).display === 'none'"), "set backup: row buttons hidden")
     b.check(b.until(f"{BTN.format('Back up set')}.disabled"), "nothing checked: set backup locked")
@@ -822,6 +862,7 @@ try:
     b.js(f"{BTN.format('Back up set')}.click()")
     b.check(b.until("$('ser-state').textContent.startsWith('Backup of set uiset: done')", 30), "backup set done")
     b.check(b.js("return document.querySelectorAll('.ser-progress tbody tr.st-done').length === 2"), "both axes saved")
+    b.check(b.js(f"return document.querySelector('tr[data-axis=\"{XMDAX2}\"] .ser-row-prog-text').textContent === 'Backup: done'"), "set backup: progress in each axis row")
     # restore: the set to the checked axes, each gets its own axis's file
     b.until("[...document.querySelectorAll('select[aria-label=\"Parameter file for the checked axes\"] option')].some(o => o.value === 'set:uiset')")
     b.js("const s = document.querySelector('select[aria-label=\"Parameter file for the checked axes\"]'); s.value = 'set:uiset'")
@@ -841,22 +882,33 @@ try:
             "restore confirm lists each axis's file")
     b.check(b.js("return $('ser-state').textContent.includes('with warnings') && [...document.querySelectorAll('.ser-progress td.k-warning')].some(td => td.textContent.includes('refused'))"),
             "parameters the master owns refused: shown as a warning")
-    b.check(b.until(f"document.querySelector('tr[data-axis=\"{XMDAX1}\"]').children[5].textContent === 'CM'", 10), "restored axes stay in CM")
-    # files window: WebDAV upload (fake) + list + download
-    b.js(f"{BTN.format('Firmware files window')}.click()")
-    b.check(b.until("$('ser-files').open && document.querySelector('#ser-files .tab.on').textContent === 'Firmware'"), "files window opens on Firmware")
+    b.check(b.until(f"document.querySelector('tr[data-axis=\"{XMDAX1}\"]').children[6].textContent === 'CM'", 10), "restored axes stay in CM")
+    b.check(b.js(f"const td = document.querySelector('tr[data-axis=\"{XMDAX1}\"]').children[2]; return td.classList.contains('ser-row-prog')"
+                 " && td.textContent.includes('Restore: done') && td.textContent.includes('uiset_XMD-7260207098639_subdevice-0.par') && td.textContent.includes('refused')"),
+            "restore result (state, file, refused parameters) next to the axis name")
+    # 0.10 Files box at the bottom: drop area, list with icons, WebDAV upload / download / delete (fake share)
+    b.check(b.js("const f = $('ser-files'); return !!f && f === [...document.querySelectorAll('#page-body fieldset')].pop() && !!f.querySelector('.ser-drop')"),
+            "Files box is the last box, with a drop area")
     b.js("window.__up = 0; fetch('/solutions/webdav/appdata/DRIVEConnect/' + 'FWA-XD1-AXS-V-0612N-NN-00.fwa', {method: 'PUT', headers: {Authorization: 'Bearer dev'}, body: new Blob(['x'.repeat(4096)])})"
          ".then(r => serLoadLists().then(() => { window.__up = r.status; }), e => { window.__up = e.message; })")
     b.check(b.until("window.__up === 201", 10), "firmware file uploaded over WebDAV")
-    b.js("document.querySelector('#ser-files .tab[data-kind=\"par\"]').click()")
-    b.check(b.until("[...document.querySelectorAll('#ser-files button[data-act=\"Download file\"]')].some(x => x.dataset.file === 'uiset_XMD-7260207098639_subdevice-0.par')"),
-            "parameter tab lists the set's files with Download")
-    b.check(b.js("return document.querySelectorAll('#ser-files button[data-act=\"Download file\"]').length > 0 && ![...document.querySelectorAll('#ser-files td')].some(td => td.textContent.startsWith('_de-import'))"),
-            "import copies are not listed")
+    b.js("serUploadAll([new File(['x'.repeat(100)], 'dropped-test.par')])")
+    b.check(b.until("[...document.querySelectorAll('#ser-files tr[data-file]')].some(r => r.dataset.file === 'dropped-test.par')", 10),
+            "a dropped .par file is uploaded and listed")
+    b.check(b.until("[...document.querySelectorAll('#ser-files button[data-act=\"Download file\"]')].some(x => x.dataset.file === 'uiset_XMD-7260207098639_subdevice-0.par')"
+                    " && document.querySelector('#ser-files button[data-act=\"Delete file\"] svg')"),
+            "parameter files listed with download and delete icons")
+    b.check(b.js("return ![...document.querySelectorAll('#ser-files td')].some(td => td.textContent.startsWith('_de-import'))"), "import copies are not listed")
     b.js("window.__dl = 0; fetch('/solutions/webdav/appdata/DRIVEConnect/' + 'uiset_XMD-7260207098639_subdevice-0.par', {headers: {Authorization: 'Bearer dev'}}).then(r => r.text()).then(t => { window.__dl = t.slice(0, 12); })")
     b.check(b.until("window.__dl === 'SERCOS-ASCII'"), "download over WebDAV gives the file")
+    b.js("window.confirm = (m) => { window.__conf = m; return true; }")
+    b.js("document.querySelector('#ser-files button[data-act=\"Delete file\"][data-file=\"dropped-test.par\"]').click()")
+    b.check(b.until("![...document.querySelectorAll('#ser-files tr[data-file]')].some(r => r.dataset.file === 'dropped-test.par')", 10)
+            and b.js("return window.__conf.includes('dropped-test.par')"), "delete asks first and removes the file")
+    b.js("document.querySelector('#ser-files .tab[data-kind=\"fw\"]').click()")
+    b.check(b.until("[...document.querySelectorAll('#ser-files tr[data-file]')].some(r => r.dataset.file === 'FWA-XD1-AXS-V-0612N-NN-00.fwa')"), "Firmware tab lists the uploaded file")
+    b.js("$('ser-files').scrollIntoView()")
     b.shot("9a-serial-files")
-    b.js("$('ser-files').close()")
     # firmware: one file for all, manual restart, XCS refused (AF), XMD downloaded then restarted by the button
     b.until("[...document.querySelectorAll('select[aria-label=\"Firmware file for every drive\"] option')].some(o => o.value === 'FWA-XD1-AXS-V-0612N-NN-00.fwa')")
     b.js("document.querySelector('select[aria-label=\"Firmware file for every drive\"]').value = 'FWA-XD1-AXS-V-0612N-NN-00.fwa'")
@@ -874,6 +926,8 @@ try:
     b.check(b.until("$('ser-state').textContent.includes('drives wait for Restart drives')", 60), "downloaded drives wait for the restart")
     b.check(b.js("return [...document.querySelectorAll('.ser-progress tbody tr.st-downloaded')].some(r => r.textContent.includes('XMD'))"),
             "XMD downloaded")
+    b.check(b.js("return document.querySelector('tr.ser-drive[data-drive=\"XMD-7260207098639\"] .ser-row-prog-text').textContent === 'Firmware: restart needed'"),
+            "firmware progress shown in the drive row")
     b.check(b.until(f"!{BTN.format('Restart drives')}.disabled"), "Restart drives possible")
     b.js(f"{BTN.format('Restart drives')}.click()")
     b.check(b.until("$('ser-state').textContent.startsWith('Restart: done')", 60), "restart done")

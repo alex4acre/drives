@@ -1,15 +1,15 @@
 {
   "$schema": "https://json-schema.boschrexroth.com/ctrlx-automation/ctrlx-core/apps/package-manifest/package-manifest.v1.6.schema.json",
   "version": "1.0.0",
-  "id": "drive-engineering",
+  "id": "drives",
   "services": {
     "proxyMapping": [
       {
-        "name": "drive-engineering.web",
-        "url": "/drive-engineering",
-        "binding": "unix://{$SNAP_DATA}/package-run/drive-engineering/web.sock",
+        "name": "drives.web",
+        "url": "/drives",
+        "binding": "unix://{$SNAP_DATA}/package-run/drives/web.sock",
         "restricted": [
-          "/drive-engineering/api"
+          "/drives/api"
         ]
       }
     ]
@@ -17,28 +17,28 @@
   "menus": {
     "sidebar": [
       {
-        "id": "drive-engineering",
-        "title": "Drive Engineering",
+        "id": "drives",
+        "title": "Drives",
         "icon": "bosch-ic-automation",
         "items": [
           {
-            "id": "drive-engineering-main",
+            "id": "drives-main",
             "title": "Drives",
-            "link": "/drive-engineering/?token=${bearertoken}",
+            "link": "/drives/?token=${bearertoken}",
             "target": "_blank",
             "items": []
           },
           {
-            "id": "drive-engineering-scope",
+            "id": "drives-scope",
             "title": "Oscilloscope",
-            "link": "/drive-engineering/scope?token=${bearertoken}",
+            "link": "/drives/scope?token=${bearertoken}",
             "target": "_blank",
             "items": []
           },
           {
-            "id": "drive-engineering-serial",
+            "id": "drives-serial",
             "title": "Serial commissioning",
-            "link": "/drive-engineering/serial?token=${bearertoken}",
+            "link": "/drives/serial?token=${bearertoken}",
             "target": "embedded",
             "items": []
           }
@@ -47,11 +47,11 @@
     ],
     "overview": [
       {
-        "id": "drive-engineering",
-        "title": "Drive Engineering",
+        "id": "drives",
+        "title": "Drives",
         "description": "Drive engineering in the browser via the DRIVE Connect app",
         "icon": "bosch-ic-automation",
-        "link": "/drive-engineering/?token=${bearertoken}",
+        "link": "/drives/?token=${bearertoken}",
         "target": "_blank"
       }
     ]
@@ -60,16 +60,16 @@
     "activeConfiguration": {
       "load": [
         {
-          "id": "drive-engineering",
-          "subject": "Drive Engineering configuration",
-          "url": "/drive-engineering/api/v1/admin/cfg/load"
+          "id": "drives",
+          "subject": "Drives configuration",
+          "url": "/drives/api/v1/admin/cfg/load"
         }
       ],
       "save": [
         {
-          "id": "drive-engineering",
-          "subject": "Drive Engineering configuration",
-          "url": "/drive-engineering/api/v1/admin/cfg/save"
+          "id": "drives",
+          "subject": "Drives configuration",
+          "url": "/drives/api/v1/admin/cfg/save"
         }
       ]
     }
@@ -77,15 +77,15 @@
   "configuration": {
     "appDirectories": [
       {
-        "name": "drive-engineering",
-        "description": "Drive Engineering configuration",
+        "name": "drives",
+        "description": "Drives configuration",
         "icon": "bosch-ic-automation",
         "copyOnLoad": true,
         "writeProtected": false
       }
     ],
     "appPrivateFiles": [
-      "^drive-engineering/.*\\.tmp$"
+      "^drives/.*\\.tmp$"
     ]
   }
 }

@@ -3,34 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Drive Engineering</title>
+  <title>Drives</title>
   <link rel="stylesheet" href="framework/base.css">
   <link rel="stylesheet" href="lib/uplot/uPlot.min.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header>
-    <h1>Drive Engineering</h1>
+    <h1>Drives</h1>
     <span id="conn" class="chip" title="Connection of this app to the ctrlX Data Layer">...</span>
   </header>
 
-  <!-- status bar of the selected axis, like the one in ctrlX DRIVE Engineering -->
-  <div id="statusbar" class="statusbar" hidden>
-    <span id="st-state" class="state" title="Axis state (P-0-0115): bb ready for power on, Ab drive ready, AF drive enabled, AH Drive Halt, -- not ready">--</span>
-    <span id="st-axis" class="axis-name" title="Selected drive and axis">-</span>
-    <span id="st-diag" class="diag" data-idn="S-0-0095.0.0" title="Current diagnosis of the axis (S-0-0095); click for the description in the Bosch Rexroth documentation"></span>
-    <label class="search" title="Search this axis by IDN (e.g. S-0-0051 or p-0-1), name or last read value">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
-      <input id="search" type="search" placeholder="Search IDN, name, value" autocomplete="off">
-    </label>
-    <span class="modes" role="group" aria-label="Drive mode (S-0-0424)">
-      <button id="st-cm" class="mode" data-mode="CM" title="Configuration mode (CM): click to switch (command C0400, S-0-0420)">CM</button><button id="st-pm" class="mode" data-mode="PM" title="Parameterization mode (PM): click to switch (command C1100, P-0-0504)">PM</button><button id="st-om" class="mode" data-mode="OM" title="Operating mode (OM): click to switch (command C0200, S-0-0422)">OM</button>
-    </span>
-    <button id="clear-error" class="icon-btn danger-outline" title="Clear error: runs command C0500 (S-0-0099) on this axis">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 0 1 6.32 12.9L7.1 5.68A7.96 7.96 0 0 1 12 4zm0 16a8 8 0 0 1-6.32-12.9L16.9 18.32A7.96 7.96 0 0 1 12 20z"/></svg>
-      <span>Clear error</span>
-    </button>
-  </div>
   <div id="banner" class="banner" hidden></div>
 
   <div class="layout">
@@ -45,6 +28,37 @@
       <div id="tree-body"><p class="hint pad">Loading drives ...</p></div>
     </nav>
 
+    <div class="main">
+      <!-- 0.10 (user): search and the axis status above the page AND the watchlist; search on its own -->
+      <div id="axisbar" class="axisbar" hidden>
+          <label class="search search-card" title="Search this axis by IDN (e.g. S-0-0051 or p-0-1), name or last read value">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+            <input id="search" type="search" placeholder="Search IDN, name, value" autocomplete="off">
+          </label>
+        <!-- status bar of the selected axis, like the one in ctrlX DRIVE Engineering -->
+        <div id="statusbar" class="statusbar" hidden>
+          <span id="st-state" class="state" title="Axis state (P-0-0115): bb ready for power on, Ab drive ready, AF drive enabled, AH Drive Halt, -- not ready">--</span>
+          <span id="st-axis" class="axis-name" title="Selected drive and axis; click to rename the axis (S-0-1302.0.3)">-</span>
+          <input id="st-name-edit" class="axis-name-edit" type="text" maxlength="40" hidden aria-label="Axis name"
+                 title="Axis name (S-0-1302.0.3, max. 40 bytes): Enter writes it to the drive, Esc cancels, empty = Axis N">
+          <button id="st-rename" class="icon-btn" title="Rename this axis: the name is stored in the drive (S-0-1302.0.3)" aria-label="Rename axis">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
+          </button>
+          <span id="st-diag" class="diag" data-idn="S-0-0095.0.0" title="Current diagnosis of the axis (S-0-0095); click for the description in the Bosch Rexroth documentation"></span>
+          <span class="modes" role="group" aria-label="Drive mode (S-0-0424)">
+            <button id="st-cm" class="mode" data-mode="CM" title="Configuration mode (CM): click to switch (command C0400, S-0-0420)">CM</button><button id="st-pm" class="mode" data-mode="PM" title="Parameterization mode (PM): click to switch (command C1100, P-0-0504)">PM</button><button id="st-om" class="mode" data-mode="OM" title="Operating mode (OM): click to switch (command C0200, S-0-0422)">OM</button>
+          </span>
+          <button id="clear-error" class="icon-btn danger-outline" title="Clear error: runs command C0500 (S-0-0099) on this axis">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 0 1 6.32 12.9L7.1 5.68A7.96 7.96 0 0 1 12 4zm0 16a8 8 0 0 1-6.32-12.9L16.9 18.32A7.96 7.96 0 0 1 12 20z"/></svg>
+            <span>Clear error</span>
+          </button>
+          <button id="st-reboot" class="icon-btn danger-outline" title="Reboot the drive: C6400 (S-0-1350) restarts the whole drive with all its axes; drive enable must be off">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3h-2v10h2V3zm4.83 2.17-1.42 1.42A6.92 6.92 0 0 1 19 12a7 7 0 1 1-11.42-5.42L6.17 5.17A8.93 8.93 0 0 0 3 12a9 9 0 0 0 18 0c0-2.74-1.23-5.18-3.17-6.83z"/></svg>
+            <span>Reboot</span>
+          </button>
+        </div>
+      </div>
+      <div class="main-row">
     <section class="work">
       <div id="empty" class="empty">
         <h2>No axis selected</h2>
@@ -123,6 +137,7 @@
       </div>
     </section>
 
+    <div id="watch-resize" class="watch-resize" title="Drag to widen or narrow the watchlist" aria-hidden="true"></div>
     <!-- watchlist (www/watch.js): parameters of any axis, added by right-click -->
     <aside id="watch" class="watch" aria-label="Watchlist">
       <div class="watch-head">
@@ -134,6 +149,8 @@
       </div>
       <div id="watch-body" class="watch-body"></div>
     </aside>
+      </div>
+    </div>
   </div>
 
   <script src="framework/ctrlx.js"></script>

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Drive Engineering UI: device tree (drives -> axes -> parameter folders), status bar of the selected axis,
+// Drives UI: device tree (drives -> axes -> parameter folders), status bar of the selected axis,
 // parameter table with in-place writes, search and "read all parameters".
 // TOKEN, api(), banner(), $() and every() come from framework/ctrlx.js.
 
@@ -237,6 +237,8 @@ function selectAxis(drv, ax, row, keepPage) {
   S.sel = { drive: drv.id, sub: ax.id, label: `${drv.deviceType || drv.id} · ${ax.name}` };
   $("statusbar").hidden = false;
   $("st-axis").textContent = S.sel.label;
+  nameEditEnd();
+  axisBar();
   if (changed) {
     S.view = null;
     S.lastView = null;
@@ -252,14 +254,19 @@ function selectAxis(drv, ax, row, keepPage) {
   if (!keepPage) openOverview();             // a click on the axis always shows its overview
 }
 
+// the band above the page and the watchlist (user 0.10): search + axis status, only while an axis page or list is
+// shown (not on the drives list or a drive's overview). The band is never moved in the page: moving it would take the
+// cursor out of the search box while typing (0.9.0 bug).
+function axisBar() {
+  const onAxis = (S.panel === "page-view" || S.panel === "params-view") && !$("statusbar").hidden;
+  $("axisbar").hidden = !onAxis;
+}
+
 // one panel at a time in the work area
 function showPanel(id) {
   for (const p of ["empty", "drives-view", "page-view", "params-view"]) $(p).hidden = p !== id;
-  // the axis status bar is a full-width card at the top of each axis page and list (user 2026-11-08), not a band
-  // across the window; the drives list has none
-  const sb = $("statusbar"), onAxis = id === "page-view" || id === "params-view";
-  if (onAxis) $(id).querySelector(".toolbar").after(sb);
-  sb.classList.toggle("off-page", !onAxis);
+  S.panel = id;
+  axisBar();
   if (id !== "params-view") {
     S.gen += 1;                // stop list loads
     S.rows = {};
@@ -306,6 +313,7 @@ function showStatus(st) {
     diag.textContent = "";
     diag.className = "diag";
     showModes(null);
+    updateReboot();
     return;
   }
   state.textContent = st.state;
@@ -324,6 +332,7 @@ function showStatus(st) {
   diag.title = "Current diagnosis (S-0-0095): " + diag.textContent;
   showModes(st);
   $("clear-error").disabled = !st.online;
+  updateReboot();
   updateLocks();
   if (typeof deUpdate === "function" && !$("page-view").hidden) deUpdate();   // locks follow the drive's mode
 }
@@ -432,6 +441,133 @@ $("clear-error").onclick = async () => {
     pollStatus();
   }
 };
+
+// --- axis name (S-0-1302.0.3, user 0.10): click the name in the status bar, Enter writes it -------------
+
+const AXIS_NAME_IDN = "S-0-1302.0.3";
+
+function nameEditStart() {
+  if (!S.sel) return;
+  const ax = currentAxis() || {};
+  const inp = $("st-name-edit");
+  inp.value = ax.customName || "";
+  inp.placeholder = ax.defaultName || "Axis name";
+  $("st-axis").hidden = true;
+  $("st-rename").hidden = true;
+  inp.hidden = false;
+  inp.focus();
+  inp.select();
+}
+
+function nameEditEnd() {
+  $("st-name-edit").hidden = true;
+  $("st-axis").hidden = false;
+  $("st-rename").hidden = false;
+}
+
+async function nameWrite() {
+  const inp = $("st-name-edit");
+  const text = inp.value.trim();
+  if (new TextEncoder().encode(text).length > 40) { banner("Axis name: at most 40 bytes (UTF-8)"); return; }
+  const sel = S.sel;
+  inp.disabled = true;
+  try {
+    await api("PUT", axisUrl(sel.drive, sel.sub) + "/params/" + AXIS_NAME_IDN, { value: text || "default" });
+    banner(`Axis name written: ${text || "(none: " + ((currentAxis() || {}).defaultName || "Axis N") + ")"}`, true);
+    nameEditEnd();
+    S.drives = await api("GET", "/drives");   // names everywhere; the tree keeps its open folders (label in place)
+    for (const d of S.drives) for (const a of d.axes || []) {
+      const n = document.querySelector(`.tree .node[data-axis="${CSS.escape(key(d.id, a.id))}"] .label`);
+      if (n) n.textContent = a.name;
+    }
+    const drv = S.drives.find((x) => x.id === sel.drive);
+    const ax = drv && drv.axes.find((a) => a.id === sel.sub);
+    if (drv && ax && S.sel && S.sel.drive === sel.drive && S.sel.sub === sel.sub) {
+      S.sel.label = `${drv.deviceType || drv.id} · ${ax.name}`;
+      $("st-axis").textContent = S.sel.label;
+    }
+  } catch (e) {
+    banner("Axis name: " + e.message);
+  } finally {
+    inp.disabled = false;
+  }
+}
+
+$("st-axis").onclick = nameEditStart;
+$("st-rename").onclick = nameEditStart;
+$("st-name-edit").onkeydown = (ev) => {
+  if (ev.key === "Enter") { ev.preventDefault(); nameWrite(); }
+  if (ev.key === "Escape") nameEditEnd();
+};
+$("st-name-edit").onblur = () => { if (!$("st-name-edit").disabled) setTimeout(nameEditEnd, 150); };
+
+// --- reboot (C6400, user 0.10): restarts the whole drive -------------------------------------------------
+
+let rebootBusy = false;
+$("st-reboot").onclick = async () => {
+  if (!S.sel || rebootBusy) return;
+  const drv = currentDrive() || {};
+  const axes = (drv.axes || []).map((a) => a.name).join(", ");
+  if (!window.confirm(`Reboot ${drv.deviceType || ""} ${drv.serialNumber || S.sel.drive}?\n\nC6400 restarts the whole drive (${axes}). `
+    + "It drops off EoE for a while: ctrlX MOTION and the PLC lose it until it is back.")) return;
+  rebootBusy = true;
+  updateReboot();
+  try {
+    await api("POST", axisUrl(S.sel.drive, S.sel.sub) + "/reboot");
+    banner("Reboot: restarting the drive …", true);
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const j = await api("GET", "/serial");
+      if (j.state !== "running") {
+        const it = (j.items || [])[0] || {};
+        if (j.state === "done") banner(`Reboot done: ${it.info || "the drive answers again"}`, true);
+        else banner(`Reboot: ${it.error || j.error || "failed"}`);
+        break;
+      }
+    }
+  } catch (e) {
+    banner("Reboot: " + e.message);
+  } finally {
+    rebootBusy = false;
+    updateReboot();
+    pollStatus();
+  }
+};
+
+function updateReboot() {
+  const st = S.sel && S.status[key(S.sel.drive, S.sel.sub)];
+  const b = $("st-reboot");
+  const enabled = !!st && (st.state === "AF" || st.state === "AH");
+  b.disabled = !st || rebootBusy || enabled;
+  b.classList.toggle("busy", rebootBusy);
+  b.title = rebootBusy ? "The drive is restarting …"
+    : enabled ? `Reboot: not while the drive is enabled (${st.state}); switch drive enable off first`
+      : "Reboot the drive: C6400 (S-0-1350) restarts the whole drive with all its axes; drive enable must be off";
+}
+
+// --- watchlist width (user 0.10): drag its left edge ------------------------------------------------------
+
+(() => {
+  const handle = $("watch-resize"), box = $("watch");
+  const apply = (w) => box.style.setProperty("--watch-w", Math.round(Math.min(Math.max(w, 260), Math.max(320, window.innerWidth * 0.6))) + "px");
+  try { const w = +localStorage.getItem("de-watch-width"); if (w) apply(w); } catch (e) { /* no storage */ }
+  handle.onpointerdown = (ev) => {
+    if (!box.classList.contains("open")) return;
+    ev.preventDefault();
+    try { handle.setPointerCapture(ev.pointerId); } catch (e) { /* synthetic events (UI check) */ }
+    handle.classList.add("drag");
+    const right = box.getBoundingClientRect().right;
+    const move = (e) => apply(right - e.clientX);
+    const up = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      handle.classList.remove("drag");
+      try { localStorage.setItem("de-watch-width", String(parseInt(box.style.getPropertyValue("--watch-w"), 10))); } catch (e) { /* no storage */ }
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+  };
+})();
 
 // --- parameter table ---------------------------------------------------------------------------------
 
@@ -655,7 +791,7 @@ $("scope-head").onclick = () => openScopeWindow();
 // /<app>/scope (its own path: ctrlX tells sidebar entries apart by path, not by query)
 const SCOPE_WINDOW = /\/scope\/?$/.test(location.pathname) || new URLSearchParams(location.search).get("view") === "scope";
 // /<app>/serial: serial commissioning, its own ctrlX menu entry shown embedded in the ctrlX page (user 2026-11-08);
-// not reachable from the Drive Engineering window
+// not reachable from the Drives window
 const SERIAL_VIEW = /\/serial\/?$/.test(location.pathname);
 
 // open the oscilloscope window, or bring the open one to the front (a named window is reused, not reloaded)
@@ -820,16 +956,16 @@ async function start() {
   every(5000, pollState);
   if (SCOPE_WINDOW) {                         // the oscilloscope on its own: no tree, no axis status bar
     document.body.classList.add("scope-window");
-    document.title = "Oscilloscope · Drive Engineering";
-    document.querySelector("header h1").textContent = "Drive Engineering · Oscilloscope";
+    document.title = "Oscilloscope · Drives";
+    document.querySelector("header h1").textContent = "Drives · Oscilloscope";
     await loadDrives();
     openScopePage();
     return;
   }
   if (SERIAL_VIEW) {                          // serial commissioning on its own: no tree, no axis status bar, no watchlist
     document.body.classList.add("scope-window", "serial-window");
-    document.title = "Serial commissioning · Drive Engineering";
-    document.querySelector("header h1").textContent = "Drive Engineering · Serial commissioning";
+    document.title = "Serial commissioning · Drives";
+    document.querySelector("header h1").textContent = "Drives · Serial commissioning";
     await loadDrives();
     openSerial();
     every(5000, async () => serStatuses());
