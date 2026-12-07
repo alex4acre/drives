@@ -1,10 +1,10 @@
 name: drives
 title: Drives
-version: "0.13.0"
+version: "0.13.1"
 summary: Drive engineering in the browser via the DRIVE Connect app
 description: |
   Drive engineering in the browser via the DRIVE Connect app
-  Web UI at https://<ctrlx>/drives (sidebar entry "Drives"), Data Layer nodes under drives/...,
+  Web UI at https://<ctrlx>/drivesapp (sidebar entry "Drives"), Data Layer nodes under drivesapp/...,
   configuration in the app data of the active configuration (drives/config.json).
 base: core24
 confinement: strict

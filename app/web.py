@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 
-"""REST API of drives under /drives/api/v1, and the UI from www/ (routing, errors, bodies,
+"""REST API of drives under /drivesapp/api/v1, and the UI from www/ (routing, errors, bodies,
 static files and the active configuration's load/save hooks: app/framework/web.py).
 
   GET  /state                                     app and Data Layer state
@@ -56,7 +56,7 @@ AXIS = r"/axes/([^/]+)/([^/]+)"
 
 
 class RequestHandler(ApiHandler):
-    BASE = "/" + app.NAME
+    BASE = "/" + app.URL
     VIEWS = ("/scope", "/serial")   # oscilloscope window, serial commissioning (own sidebar entries: ctrlX tells them apart by path)
     ROUTES = [
         ("GET", r"/state", "get_state"),

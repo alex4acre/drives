@@ -6,10 +6,10 @@
     "proxyMapping": [
       {
         "name": "drives.web",
-        "url": "/drives",
+        "url": "/drivesapp",
         "binding": "unix://{$SNAP_DATA}/package-run/drives/web.sock",
         "restricted": [
-          "/drives/api"
+          "/drivesapp/api"
         ]
       }
     ]
@@ -17,28 +17,28 @@
   "menus": {
     "sidebar": [
       {
-        "id": "drives",
+        "id": "drivesapp",
         "title": "Drives",
         "icon": "bosch-ic-automation",
         "items": [
           {
-            "id": "drives-main",
+            "id": "drivesapp-main",
             "title": "Configuration",
-            "link": "/drives/?token=${bearertoken}",
+            "link": "/drivesapp/?token=${bearertoken}",
             "target": "embedded",
             "items": []
           },
           {
-            "id": "drives-scope",
+            "id": "drivesapp-scope",
             "title": "Oscilloscope",
-            "link": "/drives/scope?token=${bearertoken}",
+            "link": "/drivesapp/scope?token=${bearertoken}",
             "target": "embedded",
             "items": []
           },
           {
-            "id": "drives-serial",
+            "id": "drivesapp-serial",
             "title": "Serial commissioning",
-            "link": "/drives/serial?token=${bearertoken}",
+            "link": "/drivesapp/serial?token=${bearertoken}",
             "target": "embedded",
             "items": []
           }
@@ -47,11 +47,11 @@
     ],
     "overview": [
       {
-        "id": "drives",
+        "id": "drivesapp",
         "title": "Drives",
         "description": "Drive engineering in the browser via the DRIVE Connect app",
         "icon": "bosch-ic-automation",
-        "link": "/drives/?token=${bearertoken}",
+        "link": "/drivesapp/?token=${bearertoken}",
         "target": "embedded"
       }
     ]
@@ -60,16 +60,16 @@
     "activeConfiguration": {
       "load": [
         {
-          "id": "drives",
+          "id": "drivesapp",
           "subject": "Drives configuration",
-          "url": "/drives/api/v1/admin/cfg/load"
+          "url": "/drivesapp/api/v1/admin/cfg/load"
         }
       ],
       "save": [
         {
-          "id": "drives",
+          "id": "drivesapp",
           "subject": "Drives configuration",
-          "url": "/drives/api/v1/admin/cfg/save"
+          "url": "/drivesapp/api/v1/admin/cfg/save"
         }
       ]
     }

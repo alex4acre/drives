@@ -20,7 +20,7 @@ from app.fake import FakeBus
 from app.framework.bus import BusError
 from app.framework.web import TcpServer
 
-BASE = "/" + app.NAME
+BASE = "/" + app.URL
 XCS = ("XCS-7260109033456", "subdevice-0")      # AF, OM
 XMD1 = ("XMD-7260207098639", "subdevice-0")     # bb, PM
 XMD2 = ("XMD-7260207098639", "subdevice-1")     # Ab, OM, F2028

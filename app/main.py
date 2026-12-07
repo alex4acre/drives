@@ -2,11 +2,11 @@
 
 """Drive Engineering: Drive engineering in the browser via the DRIVE Connect app
 
-In the snap: UI at https://<ctrlx>/drives, configuration in the app data of the active
+In the snap: UI at https://<ctrlx>/drivesapp, configuration in the app data of the active
 configuration (drives/config.json), Data Layer nodes under drives/...
 
 Development with a simulated ctrlX:  DRIVES_FAKE=1 python3 -m app.main
-                                     -> http://127.0.0.1:12796/drives/?token=dev
+                                     -> http://127.0.0.1:12796/drivesapp/?token=dev
 (more settings in app/framework/runtime.py)
 """
 
