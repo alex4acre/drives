@@ -181,6 +181,7 @@ function deFinish(body, listTitle) {
     all.onclick = () => openView(null, { kind: "folder", title: listTitle, idns });
     body.appendChild(all);
   }
+  if (typeof roApplyBoxes === "function") roApplyBoxes(body);   // the user's box order (www/reorder.js)
   deListen(idns);
   deUpdate();
   // read only what is shown: open boxes and values outside boxes; folded boxes read when they are opened
@@ -234,6 +235,12 @@ function gb(title, ...children) {
     if (on) deLive();
     else deOpenGroup(g);
   };
+  // drag to rearrange (0.14, www/reorder.js; not loaded by backup-explorer, so no grip there)
+  if (typeof roBoxGrip === "function") {
+    f.dataset.box = title;
+    f.dataset.boxI = String(DE.groups.length - 1);
+    lg.appendChild(roBoxGrip(f));
+  }
   lg.appendChild(fold);
   f.appendChild(lg);
   f.addEventListener("click", (ev) => { if (ev.target === f && f.classList.contains("folded")) fold.click(); });   // the whole folded bar opens it

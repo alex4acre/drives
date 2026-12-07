@@ -91,8 +91,22 @@ class Projects:
             raise ValueError("project name: letters, digits, '_' and '-' (max. 41)")
         return os.path.join(self.dir, name + ".json")
 
+    @staticmethod
+    def _firmware_file(saved: dict, fw_files: set) -> str:
+        """The firmware file for a saved drive that is in DRIVE Connect's folder now, or "": the recorded file name,
+        else a file named like the recorded version (FWA-...-AXS-V-0610N-NN-00.fwa for "FWA-...")."""
+        fw = saved.get("firmwareFile") or ""
+        if fw:
+            return fw if fw in fw_files else ""
+        version = (saved.get("firmware") or "").lower()
+        return next((f for f in sorted(fw_files) if version and f.rsplit(".", 1)[0].lower() == version), "")
+
     def list(self) -> list:
+        """Saved projects, newest first. "firmwareMissing" names the drives whose firmware is recorded but no matching
+        .fwa/.ibf is in DRIVE Connect's folder (DRIVE Connect 4.6.3 can't read firmware back from a drive, so the
+        project can only warn: user 2026-11-09 "warn only")."""
         out = []
+        fw_files = {f["name"] for f in self.serial.firmware_files()}
         try:
             names = os.listdir(self.dir)
         except FileNotFoundError:
@@ -107,7 +121,10 @@ class Projects:
                 continue
             out.append({"name": p.get("name", n[:-5]), "made": p.get("made"), "drives": len(p.get("drives") or []),
                         "axes": sum(len(dr.get("axes") or []) for dr in p.get("drives") or []),
-                        "source": p.get("source") or {}})
+                        "source": p.get("source") or {},
+                        "firmwareMissing": [dr.get("drive") or dr.get("serialNumber") or "?" for dr in p.get("drives") or []
+                                            if (dr.get("firmware") or dr.get("firmwareFile"))
+                                            and not self._firmware_file(dr, fw_files)]})
         return sorted(out, key=lambda x: -(x["made"] or 0))
 
     def get(self, name) -> dict:

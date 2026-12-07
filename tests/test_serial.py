@@ -259,6 +259,9 @@ class ProjectTest(unittest.TestCase):
         self.assertEqual(sorted((a["drive"], a["sub"]) for a in r["axes"]),
                          sorted((a["drive"], a["sub"]) for a in all_axes))
         self.assertEqual(next(x for x in r["drives"] if x["drive"] == XCS[0])["firmwareFile"], "FWA-XD1-AXS-V-0610N-NN-00.fwa")
+        self.assertNotIn(XCS[0], self.p.list()[0]["firmwareMissing"])     # 0.14: warn only when the file is gone
+        os.remove(os.path.join(self.bus.par_dir, "FWA-XD1-AXS-V-0610N-NN-00.fwa"))
+        self.assertIn(XCS[0], self.p.list()[0]["firmwareMissing"])
         with self.assertRaisesRegex(ValueError, "exists already"):
             self.p.save("", AXES, "line1")
         self.assertEqual(self.p.delete("line1"), {"deleted": "line1"})

@@ -104,6 +104,13 @@ function scFmtNum(n, f) {                    // number -> text in the signal's f
   return String(Math.round(n));
 }
 
+// the mask in the trigger signal's own form (user 0.14): binary stays 0b…, hex 0x…, a whole-number signal a plain number
+// (unsigned: a mask has no sign)
+function scMaskFmt(f) {
+  if (!f) return { format: "hex" };
+  return { ...f, decimals: 0, format: f.format === "binary" || f.format === "hex" ? f.format : "unsigned" };
+}
+
 // the lead's trigger signal: its format, unit and decimals (read from the drive)
 async function scTrigFormat() {
   const lead = SCO.axes[0];
@@ -131,7 +138,9 @@ function scShowTrigFmt() {
   const maskable = !!f && SC_MASKABLE.includes(f.format) && (f.format === "binary" || f.format === "hex" || !f.decimals);   // whole numbers only
   u.maskRow.hidden = !maskable;
   const mv = scParseNum(SCO.trig.mask);
-  u.mask.value = maskable && mv ? scFmtNum(mv, { ...f, format: f.format === "binary" ? "binary" : "hex" }) : "";
+  u.mask.value = maskable && mv ? scFmtNum(mv, scMaskFmt(f)) : "";
+  u.mask.placeholder = maskable ? "none" : "";
+  if (maskable) u.mask.title = `Bit mask over signal and level before the compare (P-0-0025), in the signal's form (${f.format === "binary" ? "binary 0b…" : f.format === "hex" ? "hex 0x…" : "whole number"}): only the 1-bits count. Empty = no mask`;
   u.mask.placeholder = maskable ? "none" : "";
 }
 const scSig = (v) => { const m = String(v || "").match(/[SP]-\d-\d{4}(\.\d+\.\d+)?/); return m ? m[0].replace(/\.0\.0$/, "") : SC_OFF; };
@@ -206,7 +215,6 @@ function openScopePage() {
   showPanel("page-view");
   document.querySelectorAll(".tree .node.sel").forEach((n) => { if (!n.dataset.axis) n.classList.remove("sel"); });
   $("drives-head").classList.remove("sel");
-  $("scope-head").classList.add("sel");
   pageHead("Oscilloscope", "The drives' own oscilloscopes, several drives on one time axis. The first axis (lead) holds the trigger; the app triggers the others when it fires and lines the traces up by the drives' trigger times. The channels are read from the drives and written to them at once; right-click a parameter in the main window to add it.");
   if (!SCO._loaded) { scLoad(); SCO._loaded = true; }
   const gen = (SCO.gen += 1);
@@ -278,7 +286,7 @@ function openScopePage() {
     const n = scParseNum(t);
     if (t && (n === null || !Number.isInteger(n) || n < 0)) { mask.classList.add("bad"); banner("Trigger mask: 0b…, 0x… or a whole number; empty = no mask"); return; }
     mask.classList.remove("bad");
-    SCO.trig.mask = n ? scFmtNum(n, { ...(SCO.trigFmt || {}), format: SCO.trigFmt && SCO.trigFmt.format === "binary" ? "binary" : "hex" }) : "";
+    SCO.trig.mask = n ? scFmtNum(n, scMaskFmt(SCO.trigFmt)) : "";
     mask.value = SCO.trig.mask;
     scSave();
   };

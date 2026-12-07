@@ -444,7 +444,8 @@ td.cmp-ref { overflow-wrap: anywhere; }
 
 /* serial projects (0.12) */
 .ser-project-load { flex-wrap: nowrap; align-items: center; }
-.ser-project-load select { flex: 1 1 260px; width: auto; }
+.ser-project-load select, .ser-project-load > input { flex: 1 1 260px; width: auto; min-width: 0; }
+.ser-project-load > button { flex: none; }   /* the name input must not squeeze Save (0.14: one size) */
 .ser-project-match { margin-top: 8px; }
 .ser-project-match tr.k-warning td, .ser-project-match td.k-warning { color: var(--warn); }
 .ser-row-fw select.ser-sel { flex: 1 1 auto; min-width: 140px; }   /* firmware file + Install in the drive row (0.13) */
@@ -454,3 +455,17 @@ td.cmp-ref { overflow-wrap: anywhere; }
 .open-window:hover { text-decoration: underline; }
 .open-window svg { width: 16px; height: 16px; fill: currentColor; }
 .open-window:not([hidden]) + #conn { margin-left: 12px; }
+
+/* drag to rearrange (0.14, www/reorder.js): grip in box titles and page entries; faint until hovered (always there for touch) */
+.ro-grip { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex: none;
+  color: var(--muted); opacity: .45; cursor: grab; touch-action: none; vertical-align: middle; }
+.ro-grip svg { width: 14px; height: 14px; fill: currentColor; }
+.ro-grip:hover, .ro-dragging .ro-grip { opacity: 1; color: var(--accent); }
+fieldset.gb legend .ro-grip { margin-right: 4px; }
+.tree li > .node .ro-grip { margin-left: auto; }
+.ro-dragging { outline: 2px dashed var(--accent); outline-offset: -2px; background: var(--info-bg); }
+body.ro-active, body.ro-active * { cursor: grabbing !important; user-select: none; }
+.ro-reset { display: block; margin-top: 10px; }
+.tree li.ro-tree-reset { padding: 2px 8px 4px 40px; }
+.tree li.ro-tree-reset .linkbtn { font-size: 12px; }
+.ser-project-fw { margin: 8px 0 0; padding: 6px 10px; background: var(--warn-bg); border-left: 4px solid #c98f00; font-size: 13px; }

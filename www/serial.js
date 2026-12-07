@@ -499,7 +499,7 @@ function serProjectBox() {
   for (const [v, t] of [["backup", "Backup parameters (recommended)"], ["all", "All parameters"]]) kind.appendChild(serOption(v, t));
   kind.setAttribute("aria-label", "Project backup content");
   kind.title = "Backup = the drive's backup list (S-0-0192); All fails on some drives (XCS2: P-0-3908.10.3)";
-  const save = serButton("Save project", "Save project", () => ["POST", "/projects", { axes: serAxes(), name: name.value.trim(), kind: kind.value }],
+  const save = serButton("Save", "Save project", () => ["POST", "/projects", { axes: serAxes(), name: name.value.trim(), kind: kind.value }],
     "Backs up every checked axis as a set and saves the project: drives, EtherCAT addresses, axis names, files and firmware",
     () => serAxes().length > 0, "Check axes in the table first", "btn primary");
   const sel = el("select", "de-select");
@@ -514,6 +514,10 @@ function serProjectBox() {
   del.title = "Delete the project file (the set and its parameter files stay)";
   del.setAttribute("aria-label", "Delete project");
   del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>';
+  const fwWarn = el("p", "ser-project-fw k-warning");
+  fwWarn.id = "ser-project-fw";
+  fwWarn.hidden = true;
+  sel.addEventListener("change", () => serUpdate());
   const out = el("table", "de-conn ser-project-match");
   out.id = "ser-project-match";
   out.hidden = true;
@@ -540,8 +544,14 @@ function serProjectBox() {
   };
   SER_CONTROLS.push(save, { update() {
     const keep = sel.value;
-    sel.replaceChildren(...SER.projects.map((p) => serOption(p.name, `${p.name} (${p.drives} drives, ${p.axes} axes)`,
-      `Saved ${fmtTime(p.made)}${p.source && p.source.serial ? " on ctrlX " + p.source.serial : ""}`)));
+    sel.replaceChildren(...SER.projects.map((p) => serOption(p.name,
+      `${p.name} (${p.drives} drives, ${p.axes} axes)${p.firmwareMissing && p.firmwareMissing.length ? " ⚠ firmware file missing" : ""}`,
+      `Saved ${fmtTime(p.made)}${p.source && p.source.serial ? " on ctrlX " + p.source.serial : ""}` +
+      (p.firmwareMissing && p.firmwareMissing.length ? `\nFirmware file not in DRIVE Connect's folder: ${p.firmwareMissing.join(", ")}` +
+        "\n(DRIVE Connect can't read firmware from a drive: upload the .fwa/.ibf in the Files box)" : ""))));
+    const cur = SER.projects.find((p) => p.name === sel.value);
+    fwWarn.hidden = !(cur && cur.firmwareMissing && cur.firmwareMissing.length);
+    if (!fwWarn.hidden) fwWarn.textContent = `⚠ Firmware file missing for ${cur.firmwareMissing.join(", ")}: DRIVE Connect can't read firmware from a drive, upload the file in the Files box.`;
     if (SER.projects.some((p) => p.name === keep)) sel.value = keep;
     load.disabled = del.disabled = serBusy() || !SER.projects.length;
     const r = SER.loaded;
@@ -565,11 +575,13 @@ function serProjectBox() {
     }
     out.replaceChildren(thead, tb);
   } });
-  const saveRow = serRow("Save", btnRow(save), "Set backup of the checked axes + the project file");
+  // Save shares its line with the project name, like Load with the saved project (user 0.14)
+  const saveWrap = el("div", "de-btns ser-project-load ser-project-save");
+  saveWrap.append(name, save);
   const loadWrap = el("div", "de-btns ser-project-load");
   loadWrap.append(sel, load, del);
-  return serBox("Projects", serTable([serRow("Project name", name), serRow("Content", kind), saveRow,
-    serRow("Load", loadWrap, "Best guess: serial number, then EtherCAT address, then bus position (same type and hardware only)")]), out);
+  return serBox("Projects", serTable([serRow("Content", kind), serRow("Save", saveWrap, "Set backup of the checked axes + the project file, under this name"),
+    serRow("Load", loadWrap, "Best guess: serial number, then EtherCAT address, then bus position (same type and hardware only)")]), fwWarn, out);
 }
 
 // --- backup ------------------------------------------------------------------------------------------------------

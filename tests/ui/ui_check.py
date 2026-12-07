@@ -124,7 +124,7 @@ try:
     b.check(b.until("$('page-title').textContent.startsWith('Drive') && $('statusbar').hidden"), "drive overview opens, no axis status bar")
     b.check(b.until("[...document.querySelectorAll('#page-body output')].some(x => x.textContent === 'R911426583')"), "type plate: order number")
     b.check(b.until("document.querySelectorAll('#ov-axes tbody tr').length === 1 && document.querySelector('#page-body meter')"), "one axis, supply meters")
-    b.check(b.js("return !document.querySelector('#page-body svg')"), "no drawings on the drive overview")
+    b.check(b.js("return !document.querySelector('#page-body svg:not(.ro-grip svg)')"), "no drawings on the drive overview (grip icons aside)")
     layout(b, "drive overview")
     b.shot("1b-drive")
     b.js("document.querySelector('[data-drive=\"XMD-7260207098639\"]').click()")
@@ -218,6 +218,48 @@ try:
     b.check(b.until("[...document.querySelectorAll('output.de-out')].some(o => o.textContent === 'None')"), "no class 1 errors")
     layout(b, "diagnostics")
     b.shot("1h-diagnostics")
+    # 0.14 drag to rearrange: boxes (pointer events, so mouse and touch), order per page for every axis, kept in this browser
+    BOXES = "[...document.querySelectorAll('#page-body fieldset.gb[data-box]')].map(f => f.dataset.box)"
+    first = b.js(f"return {BOXES}")
+    b.check(len(first) >= 2 and b.js("return document.querySelectorAll('#page-body fieldset.gb legend .ro-grip').length") == len(first),
+            "every box has a drag grip")
+    b.js("const fs = [...document.querySelectorAll('#page-body fieldset.gb[data-box]')];"
+         " const grip = fs[0].querySelector('.ro-grip'), r = fs[1].getBoundingClientRect(), y = r.bottom - 2;"
+         " const o = {bubbles: true, cancelable: true, button: 0, pointerId: 7, pointerType: 'touch', clientX: r.left + 20};"
+         " grip.dispatchEvent(new PointerEvent('pointerdown', {...o, clientY: y}));"
+         " document.dispatchEvent(new PointerEvent('pointermove', {...o, clientY: y}));"
+         " document.dispatchEvent(new PointerEvent('pointerup', {...o, clientY: y}));")
+    moved = [first[1], first[0]] + first[2:]
+    b.check(b.js(f"return JSON.stringify({BOXES})") == json.dumps(moved, separators=(",", ":")), "box dragged below the next one")
+    b.check(b.js("return Object.keys(localStorage).some(k => k.startsWith('de-order:diagnostics'))"),
+            "box order kept in this browser")
+    b.check(b.js("return !!document.querySelector('#page-body > .ro-reset')"), "Reset box order offered")
+    page("limits")
+    b.check(b.until("$('page-title').textContent.startsWith('Limits')"), "another page")
+    page("diagnostics")
+    b.check(b.until(f"$('page-title').textContent.startsWith('Diagnostics') && JSON.stringify({BOXES}) === '{json.dumps(moved, separators=(',', ':'))}'"),
+            "box order kept when the page opens again")
+    b.js("document.querySelector('#page-body > .ro-reset').click()")
+    b.check(b.js(f"return JSON.stringify({BOXES})") == json.dumps(first, separators=(",", ":"))
+            and not b.js("return Object.keys(localStorage).some(k => k.startsWith('de-order:diagnostics'))"),
+            "Reset box order: original order, nothing stored")
+    # pages under the axis in the tree
+    PAGES = "[...document.querySelector('.tree .node[data-page=\"scaling\"]').closest('ul').children].filter(li => li.firstChild?.classList.contains('page-node')).map(li => li.firstChild.dataset.page)"
+    tfirst = b.js(f"return {PAGES}")
+    b.js("const ul = document.querySelector('.tree .node[data-page=\"scaling\"]').closest('ul');"
+         " const grip = ul.querySelector('.node[data-page=\"scaling\"] .ro-grip'), r = ul.querySelector('.node[data-page=\"limits\"]').getBoundingClientRect(), y = r.bottom - 1;"
+         " const o = {bubbles: true, cancelable: true, button: 0, pointerId: 8, pointerType: 'mouse', clientX: r.left + 20};"
+         " grip.dispatchEvent(new PointerEvent('pointerdown', {...o, clientY: y}));"
+         " document.dispatchEvent(new PointerEvent('pointermove', {...o, clientY: y}));"
+         " document.dispatchEvent(new PointerEvent('pointerup', {...o, clientY: y}));")
+    tl = b.js(f"return {PAGES}")
+    b.check(tl.index("limits") < tl.index("scaling") and json.loads(b.js("return localStorage.getItem('de-order:tree')")) == tl,
+            "tree: Scaling dragged below Limits, order kept")
+    b.check(b.js("return $('page-title').textContent.startsWith('Diagnostics')"), "dragging a page entry doesn't open it")
+    b.check(b.js("return !!document.querySelector('.tree li.ro-tree-reset button')"), "Reset page order offered")
+    b.shot("1h2-reordered")
+    b.js("document.querySelector('.tree li.ro-tree-reset button').click()")
+    b.check(b.js(f"return {PAGES}") == tfirst and not b.js("return localStorage.getItem('de-order:tree')"), "Reset page order")
     b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Error memory').click()")
     b.check(b.until("document.querySelectorAll('table.de-conn tbody tr').length === 3 && document.querySelector('table.de-conn tbody td.mono').textContent === 'F2028'"),
             "error memory: 3 errors, newest first")
@@ -589,6 +631,10 @@ try:
     b.check(b.until("$('sc-level').value === '0b0000.0000.0000.0101'"), "level typed as 5 is shown in the signal's binary form")
     b.js("$('sc-mask').value = '0x0f'; $('sc-mask').dispatchEvent(new Event('change'))")
     b.check(b.until("$('sc-mask').value === '0b0000.0000.0000.1111'"), "mask shown like the signal")
+    b.check(b.js("return scFmtNum(15, scMaskFmt({format: 'unsigned', decimals: 0, length: '4'})) === '15'"
+                 " && scFmtNum(15, scMaskFmt({format: 'hex', decimals: 0, length: '2'})) === '0x000F'"
+                 " && scFmtNum(15, scMaskFmt({format: 'signed', decimals: 0, length: '4'})) === '15'"),
+            "mask in the signal's form: whole number stays a number, hex stays 0x (0.14)")
     b.js("$('sc-trig').value = 'S-0-0040'; $('sc-trig').dispatchEvent(new Event('change'))")
     b.check(b.until("$('sc-mask-row').hidden && !$('sc-level').value.startsWith('0b')", 10), "decimal signal with decimals: no mask, level as a number")
     # manual trigger
@@ -954,6 +1000,9 @@ try:
     b.js("document.querySelector('.ser-drives thead input[type=checkbox]').checked && document.querySelector('.ser-drives thead input[type=checkbox]').click()")
     b.js("document.querySelector('.ser-drives thead input[type=checkbox]').click()")
     b.until("[...document.querySelectorAll('.ser-drives input[data-axis]')].every(c => c.checked)")
+    b.check(b.js("const i = document.querySelector('input[aria-label=\"Project name\"]');"
+                 " return !!i && !!i.closest('.ser-project-save') && !!i.closest('.ser-project-save').querySelector('button[data-act=\"Save project\"]')"),
+            "project name and Save on one line (0.14)")
     b.js("const i = document.querySelector('input[aria-label=\"Project name\"]'); i.value = 'uiproj'")
     b.js(f"{BTN.format('Save project')}.click()")
     b.check(b.until("$('ser-state').textContent.startsWith('Backup of set uiproj: done')", 40), "save project: set backup of the checked axes done")

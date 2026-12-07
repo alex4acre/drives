@@ -194,6 +194,7 @@ async function fillAxis(drv, ax, ul) {
     depth: 2, count: idns.length, title: "Parameter lists: all parameters of this axis and the folders of the functions manual",
     fill: (pul) => fillParameters(pul, idns, have),
   }));
+  roTreePages(ul);          // the user's page order + grips (www/reorder.js, 0.14)
 }
 
 function fillParameters(ul, idns, have) {
@@ -278,7 +279,6 @@ function showPanel(id) {
 
 function markPage(name) {
   document.querySelectorAll(".tree .node.sel").forEach((n) => { if (!n.dataset.axis) n.classList.remove("sel"); });
-  $("scope-head").classList.remove("sel");
   if (name === "drives") {
     $("drives-head").classList.add("sel");
     return;
@@ -803,7 +803,7 @@ $("prev").onclick = () => { S.view.page -= 1; showView(S.view); };
 $("next").onclick = () => { S.view.page += 1; showView(S.view); };
 $("reload-drives").onclick = () => loadDrives();
 $("drives-head").onclick = () => openDrives();
-$("scope-head").onclick = () => openScopeWindow();
+// 0.14 (user): no Oscilloscope button in the tree head; the scope opens from its ctrlX sidebar entry or the right-click menu
 
 // --- oscilloscope window (user 2026-11-08: the scope is global, in its own window) ------------------------------------
 
