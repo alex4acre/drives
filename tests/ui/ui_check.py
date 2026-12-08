@@ -260,6 +260,38 @@ try:
     b.shot("1h2-reordered")
     b.js("document.querySelector('.tree li.ro-tree-reset button').click()")
     b.check(b.js(f"return {PAGES}") == tfirst and not b.js("return localStorage.getItem('de-order:tree')"), "Reset page order")
+    # 0.15 My page: pin boxes from any parameter page; they show the selected axis
+    page("diagnostics")
+    b.check(b.until("$('page-title').textContent.startsWith('Diagnostics') && document.querySelectorAll('#page-body fieldset.gb .mp-btn').length > 0"),
+            "My page: pin button in the box titles")
+    d0 = b.js("const f = document.querySelector('#page-body fieldset.gb[data-box]'); f.querySelector('.mp-btn').click(); return f.dataset.box")
+    b.check(b.js("return document.querySelector('#page-body fieldset.gb[data-box] .mp-btn').classList.contains('on')"), "pinned box shows the pin on")
+    page("limits")
+    b.check(b.until("$('page-title').textContent.startsWith('Limits')"), "limits opens")
+    b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Current limitation').click()")
+    b.check(b.until("document.querySelector('#page-body .tab.on')?.textContent === 'Current limitation'"), "limits, current tab")
+    l0 = b.js("const f = [...document.querySelectorAll('#page-body fieldset.gb[data-box]')].find(x => x.querySelector('meter')) || document.querySelector('#page-body fieldset.gb[data-box]'); f.querySelector('.mp-btn').click(); return f.dataset.box")
+    b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Motion limit values').click()")
+    b.check(b.until("document.querySelector('#page-body .tab.on')?.textContent === 'Motion limit values'"), "limits back on its first tab")
+    page("my page")
+    MINE = "[...document.querySelectorAll('#page-body fieldset.gb[data-box]')]"
+    b.check(b.until(f"$('page-title').textContent.startsWith('My page') && {MINE}.length === 2"), "My page shows the 2 pinned boxes")
+    b.check(b.until(f"{MINE}.every(f => [...f.querySelectorAll('output, input, .de-lamp, meter')].length && ![...f.querySelectorAll('output')].some(o => o.textContent === '…'))", 15),
+            "My page: the boxes have their values")
+    b.check(b.js(f"return {MINE}.map(f => f.querySelector('.mp-src')?.textContent).join(',')") == "Diagnostics,Limits", "each box names its page")
+    b.check(b.js(f"return {MINE}.every(f => f.querySelector('.mp-remove') && f.querySelector('.ro-grip'))"), "each box has × and the drag grip")
+    b.shot("1h3-mypage")
+    page("limits")
+    b.check(b.until("$('page-title').textContent.startsWith('Limits') && document.querySelector('#page-body .tab.on')?.textContent === 'Motion limit values'"),
+            "Limits keeps its own tab after My page built the current tab")
+    page("my page")
+    b.check(b.until(f"$('page-title').textContent.startsWith('My page') && {MINE}.length === 2"), "My page again")
+    b.js(f"{MINE}[0].querySelector('.mp-remove').click()")
+    b.check(b.js(f"return {MINE}.length") == 1 and len(json.loads(b.js("return localStorage.getItem('de-mypage')"))) == 1, "× takes a box off My page")
+    b.js(f"{MINE}[0].querySelector('.mp-remove').click()")
+    b.check(b.js("return !!document.querySelector('#page-body .mp-empty')"), "empty My page explains the pin")
+    page("diagnostics")                              # the checks below continue on Diagnostics
+    b.check(b.until("$('page-title').textContent.startsWith('Diagnostics')"), "back on Diagnostics")
     b.js("[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Error memory').click()")
     b.check(b.until("document.querySelectorAll('table.de-conn tbody tr').length === 3 && document.querySelector('table.de-conn tbody td.mono').textContent === 'F2028'"),
             "error memory: 3 errors, newest first")

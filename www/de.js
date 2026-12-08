@@ -146,6 +146,14 @@ function deListen(idns) {
 
 // start a page: returns its body; tabs = [[id, label, hint]], onTab(id) reopens the page on that tab
 function dePage(page, title, hint, tabs, current, onTab) {
+  // My page (www/mypage.js) builds a pinned box's page in the background: a detached div, nothing reset or shown
+  if (DE.harvest) {
+    DE.page = "my page/" + page + "/" + (current || "");
+    DE.pend = new Set();
+    DE.pendLive = new Set();
+    DE.harvest.div = el("div");
+    return DE.harvest.div;
+  }
   resetPage();
   deReset();
   DE.page = page + (current ? "/" + current : "");      // for remembered folded groups
@@ -172,6 +180,7 @@ function dePage(page, title, hint, tabs, current, onTab) {
 
 // finish a page: "show as list" link, then read every parameter the page uses
 function deFinish(body, listTitle) {
+  if (DE.harvest) { DE.pend = new Set(); DE.pendLive = new Set(); return; }   // background build for My page
   const idns = [...DE.idns];
   DE.always = [...DE.pend];                 // used outside any box: always read
   DE.alwaysLive = [...DE.pendLive];
@@ -242,6 +251,10 @@ function gb(title, ...children) {
     lg.appendChild(roBoxGrip(f));
   }
   lg.appendChild(fold);
+  if (typeof mpBoxButton === "function") {          // pin to My page / × on My page (www/mypage.js, 0.15)
+    const mb = mpBoxButton(f, title);
+    if (mb) lg.appendChild(mb);
+  }
   f.appendChild(lg);
   f.addEventListener("click", (ev) => { if (ev.target === f && f.classList.contains("folded")) fold.click(); });   // the whole folded bar opens it
   if (opts.link) {

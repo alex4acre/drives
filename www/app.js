@@ -169,6 +169,7 @@ async function fillAxis(drv, ax, ul) {
   }
   const have = new Set(idns);
   for (const [label, title, open] of [
+    ["My page", "Your own page: the boxes you pinned (pin icon in a box title) from the other pages, for this axis", () => openMyPage()],
     ["Overview", "The main values of every page of this axis, each with a link to its page", () => openOverview()],
     ["Commissioning", "The essential parameters for putting the axis into operation: on one page or step by step", () => openDialog("commissioning")],
     ["Scaling", "Dialog: units of position, velocity, acceleration, torque; gear and feed constant", () => openDialog("scaling")],

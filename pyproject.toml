@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "drives"
-version = "0.14.0"
+version = "0.15.0"
 description = "Drive engineering in the browser via the DRIVE Connect app"
 requires-python = ">=3.10"
 dependencies = [
